@@ -28,6 +28,7 @@ test, and the solver is stubbed because these tests are about the guard in front
 of it rather than the timetable it produces.
 """
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -124,9 +125,17 @@ def unclassified_row(subject_id, code):
     return subject_row(subject_id, code, "unclassified")
 
 
+TEST_ENGINE_TOKEN = "test-only-ai-engine-auth-token"
+
+
 def call_asgi(path, method="POST"):
     """Drive this engine's own ASGI app. See ai-engine/tests/_asgi_support.py."""
-    return perform_asgi_request(engine.app, path, method)
+    return perform_asgi_request(
+        engine.app,
+        path,
+        method,
+        headers={"Authorization": f"Bearer {TEST_ENGINE_TOKEN}"},
+    )
 
 
 class DepartmentOwnershipTestCase(unittest.TestCase):
@@ -169,6 +178,10 @@ class DepartmentOwnershipTestCase(unittest.TestCase):
         self.solver = mock.Mock(
             return_value={"status": "OPTIMAL", "message": None, "sessions": []}
         )
+
+        env_patch = mock.patch.dict(os.environ, {"AI_ENGINE_AUTH_TOKEN": TEST_ENGINE_TOKEN})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
 
         get_connection = mock.patch.object(engine, "get_connection", return_value=connection)
         get_connection.start()

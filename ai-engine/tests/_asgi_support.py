@@ -37,13 +37,20 @@ class AsgiResponse:
         return json.loads(self.body)
 
 
-def perform_asgi_request(asgi_app, path, method="POST"):
+def perform_asgi_request(asgi_app, path, method="POST", headers=None):
     """
     Invoke an ASGI application for one request and return its response.
 
     The request carries no body: every endpoint under test either is a GET or takes
     its input from the path.
     """
+    request_headers = [(b"host", b"testserver")]
+    if headers:
+        request_headers.extend(
+            (k.lower().encode("latin-1"), v.encode("latin-1"))
+            for k, v in headers.items()
+        )
+
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
@@ -54,7 +61,7 @@ def perform_asgi_request(asgi_app, path, method="POST"):
         "raw_path": path.encode("utf-8"),
         "query_string": b"",
         "root_path": "",
-        "headers": [(b"host", b"testserver")],
+        "headers": request_headers,
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 80),
     }

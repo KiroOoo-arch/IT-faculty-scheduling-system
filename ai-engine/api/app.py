@@ -2,6 +2,7 @@
 FastAPI service exposing the AI scheduling engine over HTTP.
 """
 
+import hmac
 import json
 import os
 import sys
@@ -11,11 +12,17 @@ sys.path.append(str(Path(__file__).resolve().parent.parent / "solver"))
 
 import psycopg2
 import psycopg2.extras
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from dotenv import load_dotenv
 from scheduler import generate_schedule
 from time_slots import hhmm_to_minutes
+
+try:
+    from .batch_generation import run_batch_generation
+except ImportError:
+    from batch_generation import run_batch_generation
 
 # Load .env from the ai-engine root, regardless of CWD
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -263,7 +270,39 @@ def ready():
         conn.close()
 
 
-@app.post("/generate-schedule/{section_id}")
+def require_engine_auth(authorization: str | None = Header(default=None)) -> None:
+    """
+    Enforce shared-secret Bearer authentication on generation endpoints.
+
+    Fails closed with 503 if AI_ENGINE_AUTH_TOKEN is unset, empty, or
+    whitespace-only, without disclosing whether any supplied credential was
+    valid. Rejects missing, non-Bearer, or mismatched tokens with 401 and a
+    Bearer challenge using constant-time comparison.
+    """
+    expected = (os.getenv("AI_ENGINE_AUTH_TOKEN") or "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="AI engine authentication is not configured.",
+        )
+
+    if not authorization:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing authentication credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token or not hmac.compare_digest(token, expected):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid authentication credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+@app.post("/generate-schedule/{section_id}", dependencies=[Depends(require_engine_auth)])
 def generate_schedule_for_section(section_id: int):
     try:
         conn = get_connection()
@@ -471,7 +510,8 @@ def generate_schedule_for_section(section_id: int):
                 "SELECT max_teaching_load FROM faculties WHERE id = %s", (f["id"],)
             )
             max_load_row = cur.fetchone()
-            max_teaching_load = max_load_row["max_teaching_load"] if max_load_row else 24
+            raw_max_load = max_load_row["max_teaching_load"] if max_load_row else None
+            max_teaching_load = float(raw_max_load) if raw_max_load is not None else None
 
             # Hours already committed by OTHER sections in the same term. Drafts
             # are included: a sibling's draft is a live booking while it is being
@@ -585,3 +625,49 @@ def generate_schedule_for_section(section_id: int):
             status_code=500,
             detail=f"Unexpected error: {type(e).__name__}: {str(e)}\n\n{tb}",
         )
+
+
+class BatchScheduleRequest(BaseModel):
+    academic_year: str
+    semester_name: str
+
+
+@app.post("/generate-schedule-batch", dependencies=[Depends(require_engine_auth)])
+def generate_schedule_batch(payload: BatchScheduleRequest):
+    academic_year = payload.academic_year.strip()
+    semester_name = payload.semester_name.strip()
+
+    if not academic_year or not semester_name:
+        raise HTTPException(
+            status_code=422,
+            detail="Both academic_year and semester_name are required.",
+        )
+
+    conn = None
+    cur = None
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        return run_batch_generation(
+            cur,
+            academic_year,
+            semester_name,
+            parse_minutes_fn=parse_minutes,
+            parse_preferred_days_fn=parse_preferred_days,
+            read_lunch_settings_fn=read_lunch_settings,
+            solver_fn=generate_schedule,
+        )
+    except psycopg2.Error:
+        raise HTTPException(status_code=500, detail="Database error during batch generation.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected batch error: {type(exc).__name__}",
+        )
+    finally:
+        if cur is not None:
+            cur.close()
+        if conn is not None:
+            conn.close()
