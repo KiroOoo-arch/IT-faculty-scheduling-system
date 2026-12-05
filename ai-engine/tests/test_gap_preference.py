@@ -459,8 +459,11 @@ class TestExistingBehaviourPreserved(unittest.TestCase):
             rooms=[make_room()],
         )
 
-        assert set(result.keys()) == {"status", "message", "sessions"}
+        # `solver_status` is additive: the raw CP-SAT verdict behind `status`,
+        # for diagnostics only. `status` and `message` keep their old meaning.
+        assert set(result.keys()) == {"status", "message", "solver_status", "sessions"}
         assert result["status"] == "OPTIMAL"
+        assert result["solver_status"] in ("OPTIMAL", "FEASIBLE")
         assert result["message"] is None
         for s in result["sessions"]:
             assert {"subject_id", "session_type", "is_scheduled"} <= set(s.keys())

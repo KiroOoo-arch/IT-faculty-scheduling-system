@@ -928,8 +928,10 @@ class TestUnschedulableBehavior(unittest.TestCase):
             section=make_section(), subjects=[subject],
             faculty=[make_faculty(subject_ids=[999])], rooms=[make_room()],
         )
+        # `solver_status` is the additive diagnostic key; `status` and `message`
+        # keep exactly their old meaning so existing callers are unaffected.
         for res in (ok, bad):
-            assert set(res.keys()) == {"status", "message", "sessions"}
+            assert set(res.keys()) == {"status", "message", "solver_status", "sessions"}
             assert isinstance(res["sessions"], list)
             for s in res["sessions"]:
                 assert "subject_id" in s and "session_type" in s and "is_scheduled" in s
