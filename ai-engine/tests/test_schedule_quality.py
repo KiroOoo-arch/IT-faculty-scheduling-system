@@ -32,8 +32,17 @@ The soft side is checked only where the implementation gives a guarantee that
 is independent of the chosen arrangement:
 
   * the total daily span never exceeds the span stage 1 used for the SAME
-    solve (the compactness guard);
-  * the preferences never reduce the number of scheduled sessions.
+    solve (the compactness guard), and is compacted below it when possible;
+  * the largest daily contact is minimized, so work is spread instead of
+    concentrated into a one-day marathon (a soft preference, never a cap);
+  * the latest dismissal is minimized among otherwise-equivalent timetables,
+    with no fixed cutoff and no reward for leaving Friday free;
+  * the preferences never reduce the number of scheduled sessions, and a
+    timed-out quality solve keeps the valid primary timetable.
+
+`TestStudentCentredQuality` pins each of those consequences on small,
+deterministic scenarios; the hard-constraint checks are re-derived for every
+scenario above so a quality gain can never hide a broken constraint.
 
 The `TestNegativeControls` class proves these checks are not vacuous: each test
 deliberately corrupts a valid schedule and asserts the corresponding violation
@@ -46,6 +55,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "solver"))
+
+from ortools.sat.python import cp_model  # noqa: E402
 
 import scheduler  # noqa: E402
 from scheduler import generate_schedule  # noqa: E402
@@ -327,10 +338,12 @@ def total_span(result):
     by_day = {}
     for s in scheduled(result):
         by_day.setdefault(s["day_of_week"], []).append(s)
-    return sum(
-        hhmm_to_minutes(items[-1]["end_time"]) - hhmm_to_minutes(items[0]["start_time"])
-        for items in by_day.values()
-    )
+    total = 0
+    for items in by_day.values():
+        items.sort(key=lambda s: hhmm_to_minutes(s["start_time"]))
+        total += (hhmm_to_minutes(items[-1]["end_time"])
+                  - hhmm_to_minutes(items[0]["start_time"]))
+    return total
 
 
 def span_budget_for(**kwargs):
@@ -372,6 +385,75 @@ def same_subject_day_pairs(result):
             if placed[i]["day_of_week"] == placed[j]["day_of_week"]:
                 pairs += 1
     return pairs
+
+
+def total_contact(result):
+    """Sum of the scheduled sessions' durations, in minutes."""
+    return sum(
+        hhmm_to_minutes(s["end_time"]) - hhmm_to_minutes(s["start_time"])
+        for s in scheduled(result)
+    )
+
+
+def daily_contact(result):
+    """`{day: contact minutes}` for the scheduled sessions."""
+    by_day = {}
+    for s in scheduled(result):
+        by_day[s["day_of_week"]] = by_day.get(s["day_of_week"], 0) + (
+            hhmm_to_minutes(s["end_time"]) - hhmm_to_minutes(s["start_time"])
+        )
+    return by_day
+
+
+def max_daily_contact(result):
+    """Largest per-day contact total, in minutes."""
+    return max(daily_contact(result).values(), default=0)
+
+
+def latest_end(result):
+    """Latest scheduled end time, in minutes since midnight."""
+    return max(
+        (hhmm_to_minutes(s["end_time"]) for s in scheduled(result)),
+        default=0,
+    )
+
+
+def used_days(result):
+    """The set of days the section actually uses."""
+    return {s["day_of_week"] for s in scheduled(result)}
+
+
+def bad_transitions(result):
+    """
+    Consecutive same-day transitions between DIFFERENT subjects that leave less
+    than the preferred 30-minute gap. This is the quantity the transition-gap
+    preference minimizes.
+    """
+    by_day = {}
+    for s in scheduled(result):
+        by_day.setdefault(s["day_of_week"], []).append(s)
+    count = 0
+    for items in by_day.values():
+        items.sort(key=lambda s: hhmm_to_minutes(s["start_time"]))
+        for first, second in zip(items, items[1:]):
+            if first["subject_id"] == second["subject_id"]:
+                continue
+            gap = hhmm_to_minutes(second["start_time"]) - hhmm_to_minutes(first["end_time"])
+            if gap < 30:
+                count += 1
+    return count
+
+
+def single_room_faculty(subjects, days=(1, 2, 3, 4, 5), start="07:00",
+                        end="17:00", lunch=None, max_load=24):
+    """A compact fixture: one room, one faculty qualified for every subject."""
+    return dict(
+        section=make_section(start, end, list(days), lunch=lunch),
+        subjects=subjects,
+        faculty=[make_faculty(1, subject_ids=[s["id"] for s in subjects],
+                              max_teaching_load=max_load)],
+        rooms=[make_room(1, "R101")],
+    )
 
 
 def run(**kwargs):
@@ -588,6 +670,373 @@ class TestSameSubjectDistribution(unittest.TestCase):
         result = run(**kwargs)
         self.assertEqual(len(scheduled(result)), 2, result)
         self.assertEqual(same_subject_day_pairs(result), 0, result)
+
+
+# ---------------------------------------------------------------------------
+# SEC-SCHED-OPT-01B: student-centred quality objectives
+#
+# The primary objective (maximum scheduled sessions) is still never traded.
+# Inside that plateau the solver now minimizes, in order: total daily span,
+# largest daily contact, latest dismissal, then the existing same-subject and
+# transition-gap preferences. These tests pin the observable consequences.
+# ---------------------------------------------------------------------------
+
+class TestStudentCentredQuality(unittest.TestCase):
+    def test_preferences_never_cost_a_session(self):
+        """
+        The quality objectives are reached only after the scheduled count is
+        frozen, so a roomy section keeps every session and a capped section
+        still gets its maximum.
+        """
+        roomy = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3, 4)],
+            days=(1, 2),
+        )
+        result = run(**roomy)
+        self.assertEqual(len(scheduled(result)), 4, result)
+        self.assertEqual(unscheduled(result), [], result)
+
+        capped = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3, 4)],
+            max_load=6,
+        )
+        capped_result = run(**capped)
+        self.assertEqual(len(scheduled(capped_result)), 3, capped_result)
+        self.assertEqual(capped_result["status"], "PARTIAL", capped_result)
+
+    def test_span_is_minimized_to_the_contact_time(self):
+        """
+        Four 2h sessions over two days fit with no idle time, so the total
+        daily span must collapse to exactly the total contact time.
+        """
+        kwargs = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3, 4)],
+            days=(1, 2),
+        )
+        result = run(**kwargs)
+        self.assertEqual(len(scheduled(result)), 4, result)
+        self.assertEqual(total_contact(result), 8 * 60, result)
+        self.assertEqual(total_span(result), total_contact(result), result)
+
+    def test_idle_is_reduced_to_the_unavoidable_break(self):
+        """
+        Three 2h sessions in one day with a 12:00-13:00 break cannot avoid that
+        one-hour gap, but no additional idle time may be left around it.
+        """
+        kwargs = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3)],
+            days=(1,),
+            lunch={"enabled": True, "start": "12:00", "end": "13:00"},
+        )
+        result = run(**kwargs)
+        self.assertEqual(len(scheduled(result)), 3, result)
+        self.assertEqual(total_contact(result), 6 * 60, result)
+        # 6h of contact + the unavoidable 1h break.
+        self.assertEqual(total_span(result), 7 * 60, result)
+        self.assertEqual(total_span(result) - total_contact(result), 60, result)
+
+    def test_work_is_spread_instead_of_concentrated_on_one_day(self):
+        """
+        Three 2h sessions over three available days: the largest daily contact
+        must be one session, not a single 6h marathon.
+        """
+        kwargs = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3)],
+            days=(1, 2, 3),
+        )
+        result = run(**kwargs)
+        self.assertEqual(len(scheduled(result)), 3, result)
+        self.assertEqual(max_daily_contact(result), 2 * 60, result)
+        self.assertEqual(len(used_days(result)), 3, result)
+
+    def test_earlier_dismissal_is_preferred(self):
+        """
+        With span and daily contact tied, two 2h sessions must both start at
+        07:00, so the section's latest dismissal is 09:00.
+        """
+        kwargs = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2)],
+            days=(1, 2),
+        )
+        result = run(**kwargs)
+        self.assertEqual(len(scheduled(result)), 2, result)
+        self.assertEqual(max_daily_contact(result), 2 * 60, result)
+        self.assertEqual(latest_end(result), 9 * 60, result)
+
+    def test_a_free_day_is_not_forced_into_the_schedule(self):
+        """
+        Two 2h sessions have a five-day window but only need two days. A free
+        Friday is neither rewarded nor penalized, and it is not invented.
+        """
+        kwargs = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2)],
+            days=(1, 2, 3, 4, 5),
+        )
+        result = run(**kwargs)
+        self.assertEqual(len(scheduled(result)), 2, result)
+        self.assertEqual(len(used_days(result)), 2, result)
+        self.assertLess(len(used_days(result)), 5, result)
+
+    def test_lunch_and_faculty_availability_stay_hard(self):
+        """
+        The new soft objectives may not move a class into the break or onto a
+        day the faculty does not work.
+        """
+        kwargs = dict(
+            section=make_section(
+                "07:00", "17:00", [1, 2, 3],
+                lunch={"enabled": True, "start": "12:00", "end": "13:00"},
+            ),
+            subjects=[make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3)],
+            faculty=[make_faculty(1, subject_ids=[1, 2, 3],
+                                  available_days=[1, 2])],
+            rooms=[make_room(1, "R101")],
+        )
+        result = run(**kwargs)
+        self.assertEqual(len(scheduled(result)), 3, result)
+        self.assertTrue(used_days(result) <= {1, 2}, result)
+        violations = validate_hard_constraints(
+            kwargs["section"], kwargs["subjects"], kwargs["faculty"],
+            kwargs["rooms"], None, result)
+        self.assertEqual(violations, [], violations)
+
+    def test_no_arbitrary_daily_contact_cap_is_invented(self):
+        """
+        A 12-hour single-day window with four 3h sessions must use all 12h. The
+        only ceiling is the day itself, never an arbitrary contact cap.
+        """
+        kwargs = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=3) for i in (1, 2, 3, 4)],
+            days=(1,),
+            start="07:00",
+            end="19:00",
+        )
+        result = run(**kwargs)
+        self.assertEqual(len(scheduled(result)), 4, result)
+        self.assertEqual(max_daily_contact(result), 12 * 60, result)
+        self.assertLessEqual(max_daily_contact(result), 24 * 60, result)
+
+    def test_existing_same_subject_and_gap_preferences_still_hold(self):
+        """
+        The new objectives refine ties but do not discard the two shipped
+        preferences: a subject's components still spread across days when they
+        can, and short different-subject transitions are still avoided.
+        """
+        # (a) Same-subject distribution: 3h lecture + 2h lab on two days.
+        split = dict(
+            section=make_section("07:00", "17:00", [1, 2]),
+            subjects=[make_subject(1, "PROG101", lecture_hours=3, lab_hours=2,
+                                   lab_room_type="computer_lab")],
+            faculty=[make_faculty(1, subject_ids=[1])],
+            rooms=[make_room(1, "R101"),
+                   make_room(2, "LAB1", room_type="computer_lab")],
+        )
+        split_result = run(**split)
+        self.assertEqual(len(scheduled(split_result)), 2, split_result)
+        self.assertEqual(same_subject_day_pairs(split_result), 0, split_result)
+
+        # (b) Transition gaps: with one day and a lunch break, the same-subject
+        # pair can sit on the short side of the break, leaving both
+        # different-subject transitions with a full 30+ minute gap.
+        gap = dict(
+            section=make_section(
+                "07:00", "17:00", [1],
+                lunch={"enabled": True, "start": "12:00", "end": "13:00"},
+            ),
+            subjects=[make_subject(1, "PAIR", lecture_hours=2, lab_hours=2,
+                                   lab_room_type="computer_lab"),
+                      make_subject(2, "OTHER", lecture_hours=2)],
+            faculty=[make_faculty(1, subject_ids=[1, 2])],
+            rooms=[make_room(1, "R101"),
+                   make_room(2, "LAB1", room_type="computer_lab")],
+        )
+        gap_result = run(**gap)
+        self.assertEqual(len(scheduled(gap_result)), 3, gap_result)
+        # The same-subject pair is forced onto the only day, but the gap
+        # preference still removes every short different-subject transition.
+        self.assertEqual(same_subject_day_pairs(gap_result), 1, gap_result)
+        self.assertEqual(bad_transitions(gap_result), 0, gap_result)
+
+    def test_timeout_keeps_a_valid_incumbent(self):
+        """
+        If the quality solve runs out of time, the valid primary timetable must
+        still be returned unchanged, with no lost sessions and no hard-constraint
+        breakage.
+        """
+        kwargs = single_room_faculty(
+            [make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3)],
+            days=(1, 2, 3),
+        )
+        real_solve = cp_model.CpSolver.Solve
+        calls = {"count": 0}
+
+        def timeout_second_solve(solver_self, model):
+            calls["count"] += 1
+            if calls["count"] >= 2:
+                return cp_model.UNKNOWN
+            return real_solve(solver_self, model)
+
+        with mock.patch.object(cp_model.CpSolver, "Solve", timeout_second_solve):
+            result = run(**kwargs)
+
+        self.assertGreaterEqual(calls["count"], 2,
+                                "the quality solve was never attempted")
+        self.assertEqual(len(scheduled(result)), 3, result)
+        self.assertEqual(result["solver_status"], "OPTIMAL", result)
+        violations = validate_hard_constraints(
+            kwargs["section"], kwargs["subjects"], kwargs["faculty"],
+            kwargs["rooms"], None, result)
+        self.assertEqual(violations, [], violations)
+
+
+# ---------------------------------------------------------------------------
+# Shared solver time budget (SEC-SCHED-OPT-01B.1)
+#
+# The primary (max sessions) and quality solves must share ONE 15-second
+# budget: the primary solve gets the full remaining shared budget, and the
+# quality solve is given only the time left after the primary solve.
+# ---------------------------------------------------------------------------
+
+class TestSharedSolverTimeBudget(unittest.TestCase):
+    """
+    The two solver phases share one monotonic deadline. The primary solve
+    receives the full shared budget; after the primary solve the quality
+    solve may only receive the *remaining* time. If the shared budget is
+    exhausted, the quality solve is skipped and the primary incumbent is
+    kept.
+    """
+
+    def setUp(self):
+        # A scenario with four different subjects over two days: the quality
+        # phase (span/contact/dismissal + preference terms) runs, so both
+        # solver solves are exercised.
+        self.kwargs = dict(
+            section=make_section("07:00", "17:00", [1, 2]),
+            subjects=[make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3, 4)],
+            faculty=[make_faculty(1, subject_ids=[1, 2, 3, 4], max_teaching_load=24)],
+            rooms=[make_room(1, "R101")],
+        )
+
+    # --- helpers -----------------------------------------------------------
+
+    def _install_fake_clock(self):
+        clock = {"t": 0.0}
+
+        def fake_monotonic():
+            return clock["t"]
+
+        patcher = mock.patch.object(scheduler.time, "monotonic", fake_monotonic)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return clock
+
+    def _run_with_clock(self, kwargs=None, advance_after_first=0.0,
+                        second_result=None):
+        """
+        Run `generate_schedule` with a fake monotonic clock. After the first
+        (primary) solver call the clock is advanced by `advance_after_first`
+        seconds; if `second_result` is not None the second (quality) solver
+        call returns that value instead of solving.
+        Returns (result, limits) where `limits` records the
+        `max_time_in_seconds` value each Solve call was given.
+        """
+        clock = self._install_fake_clock()
+        limits = []
+        real_solve = cp_model.CpSolver.Solve
+
+        def spy(self, model):
+            limits.append(self.parameters.max_time_in_seconds)
+            if advance_after_first and len(limits) == 1:
+                clock["t"] += advance_after_first
+            if second_result is not None and len(limits) == 2:
+                return second_result
+            return real_solve(self, model)
+
+        with mock.patch.object(cp_model.CpSolver, "Solve", spy):
+            result = run(**(kwargs if kwargs is not None else self.kwargs))
+        return result, limits
+
+    # --- tests -------------------------------------------------------------
+
+    def test_primary_solve_gets_full_shared_budget(self):
+        result, limits = self._run_with_clock(self.kwargs)
+        self.assertGreaterEqual(len(limits), 1,
+                                "the primary solve was never attempted")
+        # The primary solve is given the whole shared budget.
+        self.assertAlmostEqual(limits[0], 15.0, places=3)
+
+    def test_quality_solve_gets_only_the_remaining_time(self):
+        result, limits = self._run_with_clock(self.kwargs, advance_after_first=5.0)
+        self.assertEqual(len(limits), 2,
+                        "both solver phases should run when time remains")
+        # Primary: full 15s. Quality: only the remaining 10s.
+        self.assertAlmostEqual(limits[0], 15.0, places=3)
+        self.assertAlmostEqual(limits[1], 10.0, places=3)
+        # The quality limit must not exceed the remaining shared budget.
+        self.assertLessEqual(limits[1], 15.0 - 5.0)
+
+    def test_quality_solve_skipped_when_primary_consumes_budget(self):
+        result, limits = self._run_with_clock(self.kwargs,
+                                              advance_after_first=15.0)
+        self.assertEqual(len(limits), 1,
+                         "with the shared budget exhausted the quality solve "
+                         "must be skipped")
+        # The valid primary incumbent is preserved.
+        self.assertEqual(len(scheduled(result)), 4, result)
+        self.assertEqual(result["status"], "OPTIMAL", result)
+        self.assertEqual(result["solver_status"], "OPTIMAL", result)
+
+    def test_valid_primary_incumbent_preserved_when_quality_time_insufficient(self):
+        # Advance past the shared deadline so no quality time remains.
+        result, limits = self._run_with_clock(self.kwargs,
+                                              advance_after_first=16.0)
+        self.assertEqual(len(limits), 1,
+                         "no quality solve should be attempted")
+        self.assertEqual(len(scheduled(result)), 4, result)
+        self.assertEqual(result["status"], "OPTIMAL", result)
+
+    def test_quality_unknown_preserves_primary_incumbent(self):
+        result, limits = self._run_with_clock(
+            self.kwargs, advance_after_first=5.0, second_result=cp_model.UNKNOWN)
+        self.assertEqual(len(limits), 2)
+        self.assertAlmostEqual(limits[1], 10.0, places=3)
+        # The primary incumbent is kept; the quality UNKNOWN does not
+        # replace it.
+        self.assertEqual(len(scheduled(result)), 4, result)
+        self.assertEqual(result["status"], "OPTIMAL", result)
+        self.assertEqual(result["solver_status"], "OPTIMAL", result)
+
+    def test_successful_quality_solution_can_replace_primary_incumbent(self):
+        """
+        Use a scenario where the stage-1 span is not minimal: with the
+        shared budget the quality solve still gets time, so the reported
+        timetable's span is minimized (no idle); when the budget is
+        exhausted after the primary, the span stays at the stage-1 value.
+        """
+        kwargs = dict(
+            section=make_section(
+                "07:00", "17:00", [1],
+                lunch={"enabled": True, "start": "12:00", "end": "13:00"},
+            ),
+            subjects=[make_subject(i, f"S{i}", lecture_hours=2) for i in (1, 2, 3)],
+            faculty=[make_faculty(1, subject_ids=[1, 2, 3], max_teaching_load=24)],
+            rooms=[make_room(1, "R101")],
+        )
+        # With quality time available: span should be minimal (6h contact +
+        # the unavoidable 1h break).
+        result_with_quality, limits_with = self._run_with_clock(
+            kwargs, advance_after_first=5.0)
+        self.assertEqual(len(limits_with), 2)
+        span_with = total_span(result_with_quality)
+        # Without quality time (budget exhausted after primary): the span
+        # is whatever the primary left, which is >= the quality minimum.
+        result_without_quality, limits_without = self._run_with_clock(
+            kwargs, advance_after_first=16.0)
+        self.assertEqual(len(limits_without), 1)
+        span_without = total_span(result_without_quality)
+        self.assertLessEqual(span_with, span_without,
+                             "the quality solve should not increase the span")
+        self.assertEqual(span_with, 7 * 60, result_with_quality)
 
 
 # ---------------------------------------------------------------------------

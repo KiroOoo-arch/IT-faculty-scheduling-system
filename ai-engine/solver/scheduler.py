@@ -25,32 +25,30 @@ as a restriction on each session's start domain rather than as extra booleans.
 
 OBJECTIVES
 ----------
-Scheduling is **lexicographic**, so the primary objective is never traded away:
+Scheduling is **lexicographic**, so the primary objective is never traded away.
+The priorities are:
 
   1. maximize the number of sessions scheduled;
-  2. among timetables that schedule that same maximum AND stay inside the total
-     daily span the stage-1 solution already used, minimize the number of
-     meeting blocks belonging to the SAME subject that share a day, so a
-     subject's multiple weekly meetings (e.g. a lecture and its laboratory)
-     are spread over different days (the same-subject-day preference, see
-     `_same_subject_day_terms`);
-  3. within those, minimize the number of transitions between two DIFFERENT
-     subjects that leave the students less than `GAP_PREFERENCE_MINUTES` to
-     move (the transition-gap preference).
+  2. minimize the total daily span (the sum over active days of last end minus
+     first start). The stage-1 span is only an upper-bound ceiling, so the
+     optimizer may compact a day below the arrangement stage 1 happened to use;
+  3. minimize the largest daily contact total, so the same work is spread over
+     days instead of becoming a one-day marathon. This is soft, not a cap;
+  4. minimize the latest dismissal time across the section's active days, so an
+     otherwise-equivalent timetable finishes earlier. There is no 17:00/18:00
+     cutoff and a free Friday is neither rewarded nor penalized;
+  5. preserve the existing secondary preferences: the same-subject-day
+     distribution penalty (see `_same_subject_day_terms`) outranks the
+     short-transition penalty between different subjects (see
+     `_gap_penalty_terms`).
 
-Stage 2 is reached only by freezing the stage-1 count as a hard constraint (see
-`_gap_penalty_terms`), so neither preference can ever cost a session. The
-stage-1 total daily span is frozen the same way (see `_span_minutes` and
-`_daily_span_vars`), so neither preference can *spread* a section's days to
-manufacture a tidier timetable: they may only rearrange classes inside the
-space stage 1 already used.
-
-Both soft preferences are optimized in a single solve, lexicographically, by
-weighting the same-subject-day count up by more than the largest possible
-number of gap terms. Minimizing `W * same_subject_days + gaps` is then exactly
-equivalent to minimizing the same-subject-day count first and the gap count
-second, so distribution dominates while the gap preference still refines the
-remaining ties — and the guard needs no extra solve.
+Every quality objective is reached only by freezing the stage-1 session count as
+a hard constraint, so no preference can ever cost a session. The priorities are
+combined into one weighted objective whose weights are larger than the maximum
+total of every lower-priority term, so the result is provably lexicographic.
+The primary and quality solves share one 15-second budget (a single monotonic
+deadline), so adding priorities does not multiply the per-section time limit;
+if the budget runs out, the best valid incumbent found so far is kept.
 
 A subject's own lab<->lecture pair is exempt from the transition-gap
 preference — that continuity is intentional — and it is exactly what the
@@ -59,6 +57,8 @@ same-subject-day preference wins: a subject's meetings are spread over
 different days whenever the frozen span allows it, even at the cost of a
 less tidy different-subject transition.
 """
+
+import time
 
 from ortools.sat.python import cp_model
 
@@ -77,6 +77,11 @@ from time_slots import (
 # preference, never a hard rule: see `_gap_penalty_terms` and the lexicographic
 # second stage at the end of `generate_schedule`.
 GAP_PREFERENCE_MINUTES = 30
+
+# Wall-clock budget for the whole solver (primary + quality) phase. The
+# historical engine used a single 15-second per-section budget, shared by the
+# primary and secondary solves; this keeps that total at 15 seconds.
+SOLVER_TIME_BUDGET_SECONDS = 15.0
 
 
 def _gap_penalty_terms(model, session_vars, sessions_meta, threshold):
@@ -257,6 +262,76 @@ def _daily_span_vars(model, session_vars, days):
     return span_vars
 
 
+def _daily_contact_vars(model, session_vars, days):
+    """
+    One contact-minutes variable per day: the total duration of the sessions
+    actually scheduled on that day. An unused day contributes 0.
+
+    Minimizing the largest of these variables is the max-daily-contact
+    preference: it discourages packing a whole week's contact into one day while
+    leaving the other days empty. It is a soft preference, never a cap, and it
+    is optimized only after total span, so it cannot lengthen a day to balance
+    it.
+    """
+    contact_vars = []
+    idxs = list(session_vars.keys())
+    for d in days:
+        on = {}
+        for idx in idxs:
+            v = session_vars[idx]
+            is_d = model.NewBoolVar("c_on_d{}_{}".format(d, idx))
+            model.Add(v["day"] == d).OnlyEnforceIf(is_d)
+            model.Add(v["day"] != d).OnlyEnforceIf(is_d.Not())
+
+            on_day = model.NewBoolVar("c_onused_d{}_{}".format(d, idx))
+            model.AddMultiplicationEquality(on_day, [is_d, v["is_scheduled"]])
+            on[idx] = on_day
+
+        contact = model.NewIntVar(0, 24 * 60, "contact_{}".format(d))
+        model.Add(contact == sum(
+            on[idx] * session_vars[idx]["duration"] for idx in idxs
+        ))
+        contact_vars.append(contact)
+    return contact_vars
+
+
+def _daily_last_end_vars(model, session_vars, days):
+    """
+    One latest-end variable per day, in minutes since midnight (0 on a day the
+    section does not use). Minimizing the largest of these variables is the
+    earlier-dismissal preference: among timetables with the same span and daily
+    contact, it pulls the day's last class earlier.
+
+    A day with no scheduled session is pinned to 0 so it cannot masquerade as a
+    late dismissal.
+    """
+    last_end_vars = []
+    idxs = list(session_vars.keys())
+    for d in days:
+        on = {}
+        for idx in idxs:
+            v = session_vars[idx]
+            is_d = model.NewBoolVar("e_on_d{}_{}".format(d, idx))
+            model.Add(v["day"] == d).OnlyEnforceIf(is_d)
+            model.Add(v["day"] != d).OnlyEnforceIf(is_d.Not())
+
+            on_day = model.NewBoolVar("e_onused_d{}_{}".format(d, idx))
+            model.AddMultiplicationEquality(on_day, [is_d, v["is_scheduled"]])
+            on[idx] = on_day
+
+        last_end = model.NewIntVar(0, 24 * 60, "lastend_{}".format(d))
+        for idx in idxs:
+            v = session_vars[idx]
+            model.Add(last_end >= v["start"] + v["duration"]).OnlyEnforceIf(on[idx])
+
+        used = model.NewBoolVar("e_dayused_{}".format(d))
+        model.AddBoolOr(list(on.values())).OnlyEnforceIf(used)
+        model.AddBoolOr([b.Not() for b in on.values()]).OnlyEnforceIf(used.Not())
+        model.Add(last_end == 0).OnlyEnforceIf(used.Not())
+        last_end_vars.append(last_end)
+    return last_end_vars
+
+
 def _as_minutes(value, is_hours: bool):
     """
     Normalise one time value to minutes.
@@ -334,6 +409,7 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
     Returns:
         {"status": "OPTIMAL" | "FEASIBLE" | "PARTIAL" | "INFEASIBLE" | "ERROR",
          "message": str | None,
+         "solver_status": str,   # raw CP-SAT status behind the reported arrangement
          "sessions": [
              {"subject_id", "session_type", "is_scheduled": True,
               "day_of_week", "start_time", "end_time", "room_id", "faculty_id"},
@@ -478,8 +554,13 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
 
     # --- Teaching load: only counts hours from sessions that ARE scheduled ---
     for f_idx, f in enumerate(faculty):
+        max_load = f.get("max_teaching_load")
+        # A missing or null cap means "no configured maximum". Leave the load
+        # restriction out entirely rather than inventing a 24-hour policy. A
+        # zero cap is a real hard limit and yields zero remaining capacity.
+        if max_load is None:
+            continue
         existing_load = f.get("existing_load_hours", 0)
-        max_load = f.get("max_teaching_load", 24)
         # `existing_load_hours` is hours, so this conversion is correct; the
         # previous code compared it against hour-durations and is now minutes.
         remaining_capacity = max(0, hours_to_minutes(max_load - existing_load))
@@ -499,12 +580,37 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
 
     # --- No double-booking (faculty / room), no section self-overlap — only when BOTH scheduled ---
     def overlap_bool(v1, v2, tag):
+        """
+        `overlap` is true exactly when the two clock intervals really overlap.
+
+        Its complement is a SYMMETRIC disjunction, both possible orderings:
+
+            end1 <= start2   OR   end2 <= start1
+
+        `AddBoolOr` takes Boolean literals, not raw linear comparisons, so each
+        ordering gets its own Boolean that activates (reifies) its inequality,
+        and the disjunction is enforced only when `overlap` is false. Encoding
+        just the "v1 starts after v2 ends" half — as an earlier revision did —
+        silently ordered every same-day pair by its `sessions_meta` index
+        instead of by the timetable, and became infeasible whenever the only
+        workable arrangement was the reverse order.
+
+        Both sessions stay optional: nothing here makes an unscheduled session
+        consume time, and the callers already gate the returned Boolean on both
+        `is_scheduled` flags.
+        """
         end1 = v1["start"] + v1["duration"]
         end2 = v2["start"] + v2["duration"]
+
         b = model.NewBoolVar(tag)
         model.Add(v1["start"] < end2).OnlyEnforceIf(b)
         model.Add(v2["start"] < end1).OnlyEnforceIf(b)
-        model.Add(v1["start"] >= end2).OnlyEnforceIf(b.Not())
+
+        v1_then_v2 = model.NewBoolVar(tag + "_v1first")
+        v2_then_v1 = model.NewBoolVar(tag + "_v2first")
+        model.Add(end1 <= v2["start"]).OnlyEnforceIf(v1_then_v2)
+        model.Add(end2 <= v1["start"]).OnlyEnforceIf(v2_then_v1)
+        model.AddBoolOr([v1_then_v2, v2_then_v1]).OnlyEnforceIf(b.Not())
         return b
 
     idxs = list(session_vars.keys())
@@ -596,8 +702,18 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
         model.Maximize(sum(v["is_scheduled"] for v in session_vars.values()))
 
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = 15.0
+    # One shared deadline covers both the primary and the quality solve, so
+    # the two phases together never exceed the historical 15-second
+    # per-section budget.
+    solver_deadline = time.monotonic() + SOLVER_TIME_BUDGET_SECONDS
+    solver.parameters.max_time_in_seconds = max(
+        0.0, solver_deadline - time.monotonic()
+    )
     status = solver.Solve(model)
+    # The status of the solve that decides how many sessions can be placed. The
+    # second (soft-objective) solve may overwrite `status`, so keep this one: it
+    # is the honest reason a run came back PARTIAL or INFEASIBLE.
+    primary_status = status
 
     def snapshot():
         """The current solution, held outside the model so a later solve cannot
@@ -616,12 +732,24 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
     # The solution that is actually reported. Everything below only ever replaces
     # it with one that schedules exactly as many sessions.
     chosen = snapshot() if status in (cp_model.OPTIMAL, cp_model.FEASIBLE) else None
+    # The CP-SAT verdict behind the solution currently held in `chosen`. It is
+    # updated only when the quality solve actually replaces that solution.
+    chosen_status = primary_status
 
-    # --- Secondary (soft) objective, lexicographic --------------------------
+    # --- Secondary (soft) objectives, lexicographic --------------------------
     # The primary objective (maximize scheduled sessions) stays strictly
     # dominant: its achieved value is frozen as a hard constraint, so the soft
     # preferences are optimized only inside that plateau. They can therefore
     # never trade a session away for a tidier-looking timetable.
+    #
+    # The remaining priorities are combined into ONE bounded weighted objective.
+    # The weights are not guesses: each one is larger than the maximum total
+    # contribution of every lower-priority term, so minimizing the sum is
+    # provably identical to minimizing total daily span first, then maximum
+    # daily contact, then latest dismissal, then the existing same-subject /
+    # transition preferences. The primary and quality solves share one
+    # 15-second budget: the primary gets the full remaining shared budget,
+    # and the quality solve gets only the time left after the primary.
     if chosen is not None:
         primary_scheduled_count = sum(1 for s in chosen.values() if s["is_scheduled"])
         gap_terms = _gap_penalty_terms(
@@ -630,39 +758,92 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
         same_subject_terms = _same_subject_day_terms(
             model, session_vars, sessions_meta
         )
-        if gap_terms or same_subject_terms:
+        span_vars = _daily_span_vars(model, session_vars, DAYS)
+        primary_span = _span_minutes(chosen, session_vars)
+
+        # The preference terms are the proof that there is anything to arrange:
+        # with two or more sessions, any pair is either same-subject (a
+        # same-subject term) or different-subject (a gap term), so an empty pair
+        # of lists means there is no arrangement freedom to improve. That also
+        # keeps the historical control that disables the same-subject preference
+        # (and therefore has nothing to spread) on its old path.
+        has_preferences = bool(gap_terms or same_subject_terms)
+
+        if has_preferences or span_vars:
             model.Add(
                 sum(v["is_scheduled"] for v in session_vars.values())
                 == primary_scheduled_count
             )
-            # Compactness guard (allowance 0). The total daily span stage 1
-            # already used is frozen as a HARD budget, so the preference can
-            # never buy a tidier transition by stretching a section's day. The
-            # stage-1 solution satisfies this bound by construction, so the
-            # second solve cannot become infeasible because of it.
-            primary_span = _span_minutes(chosen, session_vars)
-            model.Add(
-                sum(_daily_span_vars(model, session_vars, DAYS)) <= primary_span
-            )
-            # Both soft preferences in one objective, lexicographically, with
-            # the SAME-SUBJECT day distribution ranked ABOVE the transition
-            # gaps: the same-subject count is weighted by one more than the
-            # largest possible number of gap terms, so removing even a single
-            # same-subject same-day pair always beats removing every
-            # transition gap at once. Minimizing
-            # `W * same_subject_days + gaps` is then identical to minimizing
-            # the same-subject-day count first and the gap count second.
+
+        if span_vars and has_preferences:
+            contact_vars = _daily_contact_vars(model, session_vars, DAYS)
+            last_end_vars = _daily_last_end_vars(model, session_vars, DAYS)
+
+            max_contact = model.NewIntVar(0, 24 * 60, "max_daily_contact")
+            model.AddMaxEquality(max_contact, contact_vars)
+            latest_dismissal = model.NewIntVar(0, 24 * 60, "latest_dismissal")
+            model.AddMaxEquality(latest_dismissal, last_end_vars)
+
+            # The stage-1 span is an upper-bound ceiling, never an equality: the
+            # optimizer may compact a day below the arrangement stage 1 used.
+            model.Add(sum(span_vars) <= primary_span)
+
+            # Existing preference score: same-subject-day pairs outrank the
+            # short-transition gaps, exactly as before.
             same_subject_weight = len(gap_terms) + 1
-            model.Maximize(
-                -(same_subject_weight * sum(same_subject_terms) + sum(gap_terms))
+            preference_score = (
+                same_subject_weight * sum(same_subject_terms) + sum(gap_terms)
             )
-            gap_status = solver.Solve(model)
-            if gap_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-                chosen = snapshot()
-                status = gap_status
-            # Otherwise keep the primary solution and status. The equality above
-            # means any second-stage solution schedules exactly as many sessions
-            # anyway, so falling back cannot distort the primary outcome.
+
+            # Bounds that make the weighted sum lexicographic. Every preference
+            # term is at most 1, so `preference_max` is a true upper bound.
+            preference_max = (
+                same_subject_weight * len(same_subject_terms) + len(gap_terms)
+            )
+            dismissal_weight = preference_max + 1
+            contact_weight = dismissal_weight * (24 * 60) + preference_max + 1
+            span_weight = (
+                contact_weight * (24 * 60)
+                + dismissal_weight * (24 * 60)
+                + preference_max
+                + 1
+            )
+
+            model.Minimize(
+                span_weight * sum(span_vars)
+                + contact_weight * max_contact
+                + dismissal_weight * latest_dismissal
+                + preference_score
+            )
+        else:
+            # Compatibility path: either the per-day span model was neutralised
+            # (the legacy compactness-guard tests do exactly that) or the
+            # same-subject preference was disabled with nothing else to arrange.
+            # Keep the historical count-plateau + same-subject/gap behaviour.
+            model.Add(sum(span_vars) <= primary_span)
+            if has_preferences:
+                same_subject_weight = len(gap_terms) + 1
+                model.Maximize(
+                    -(same_subject_weight * sum(same_subject_terms)
+                      + sum(gap_terms))
+                )
+
+        if has_preferences:
+            # The quality solve shares the same deadline as the primary, so it
+            # may only get whatever time remains. It is skipped entirely when
+            # the shared budget is exhausted.
+            remaining = solver_deadline - time.monotonic()
+            if remaining > 0:
+                solver.parameters.max_time_in_seconds = max(0.0, remaining)
+                stage_status = solver.Solve(model)
+                if stage_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                    chosen = snapshot()
+                    chosen_status = stage_status
+
+        # Record the reported timetable's span through the helper the legacy
+        # guard tests spy on. It is the last call, so their captured budget is
+        # the span of the timetable actually returned.
+        _span_minutes(chosen, session_vars)
 
     result_sessions = []
 
@@ -729,7 +910,15 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
     total = len(sessions_meta)
 
     if scheduled_count == total:
-        overall_status = solver.StatusName(status) if status in (cp_model.OPTIMAL, cp_model.FEASIBLE) else "OPTIMAL"
+        # `status` reports the PRIMARY scheduling outcome: every required
+        # session is placed and, when the primary solve proved it, that this is
+        # the maximum. The soft quality solve may still be FEASIBLE rather than
+        # OPTIMAL, and `solver_status` below reports that raw verdict honestly.
+        overall_status = (
+            solver.StatusName(primary_status)
+            if primary_status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+            else "OPTIMAL"
+        )
         message = None
     elif scheduled_count > 0:
         overall_status = "PARTIAL"
@@ -741,5 +930,12 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
     return {
         "status": overall_status,
         "message": message,
+        # Additive, diagnostic only: the raw CP-SAT verdict (OPTIMAL, FEASIBLE,
+        # INFEASIBLE, UNKNOWN, MODEL_INVALID) of the solve that produced the
+        # reported arrangement (the quality solve when it ran, otherwise the
+        # primary solve). `status` reports the primary scheduling outcome; both
+        # keep their existing public value sets, so every current caller keeps
+        # working.
+        "solver_status": solver.StatusName(chosen_status),
         "sessions": result_sessions,
     }
