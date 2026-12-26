@@ -159,3 +159,123 @@ jobs:
       # destructive selection without DDL rights. The connection is injected.
       - name: Database target guard self-test
         run: php tests/shell/database-target-guard.test.php
+
+  # Validation-only container packaging check (SEC-DEPLOY-VAL-01 Phase 5C / 5E).
+  # Checks whether all required deployment packaging files exist in the
+  # checked-out revision before invoking Docker. When absent (e.g. before the
+  # separate deployment-packaging PR merges), reports an explicit SKIPPED
+  # summary and skips all Docker/Compose/Caddy steps. When present, validates
+  # Compose interpolation, verifies the official db image reference, builds the
+  # three repository images (api, engine, web), and validates Caddyfile syntax
+  # offline. Never logs in to a registry, pushes images, accesses repository
+  # secrets, or starts any service.
+  container-validation:
+    name: Container & Caddy validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Check deployment packaging availability
+        id: packaging
+        run: |
+          required_files=(
+            "docker-compose.yml"
+            ".dockerignore"
+            "docker/backend/Dockerfile"
+            "docker/backend/entrypoint.sh"
+            "docker/ai-engine/Dockerfile"
+            "docker/frontend/Dockerfile"
+            "docker/caddy/Caddyfile"
+            "backend/composer.json"
+            "backend/composer.lock"
+            "backend/public/index.php"
+            "ai-engine/requirements.txt"
+            "ai-engine/serve.py"
+            "ai-engine/api/app.py"
+            "frontend/package.json"
+            "frontend/package-lock.json"
+          )
+
+          missing=()
+          for path in "${required_files[@]}"; do
+            if [ ! -f "${path}" ]; then
+              missing+=("${path}")
+            fi
+          done
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "available=false" >> "${GITHUB_OUTPUT}"
+            {
+              echo "### Container & Caddy validation: SKIPPED — deployment packaging not present in this revision"
+              echo ""
+              echo "Required deployment packaging files are absent in this revision, so Docker Compose validation, image builds, and Caddy validation were not executed and no container validation is claimed."
+              echo ""
+              echo "Missing required files (${#missing[@]}):"
+              for path in "${missing[@]}"; do
+                echo "- \`${path}\`"
+              done
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::notice::container-validation: SKIPPED — deployment packaging not present in this revision"
+          else
+            echo "available=true" >> "${GITHUB_OUTPUT}"
+            echo "Deployment packaging present; proceeding with container validation."
+          fi
+
+      - name: Verify Docker and Compose CLI
+        if: steps.packaging.outputs.available == 'true'
+        run: |
+          docker --version
+          docker compose version
+
+      - name: Prepare disposable placeholder TLS files in runner temp
+        if: steps.packaging.outputs.available == 'true'
+        run: |
+          tls_dir="${RUNNER_TEMP}/itfss-ci-tls"
+          mkdir -p "${tls_dir}"
+          : > "${tls_dir}/ca.crt"
+          : > "${tls_dir}/engine.crt"
+          : > "${tls_dir}/engine.key"
+
+      - name: Validate Docker Compose configuration (no services started)
+        if: steps.packaging.outputs.available == 'true'
+        env:
+          APP_DOMAIN: ci-placeholder.example.invalid
+          APP_KEY: ci-placeholder-app-key
+          DB_DATABASE: ci_placeholder_db
+          DB_USERNAME: ci_placeholder_user
+          DB_PASSWORD: ci-placeholder-db-password
+          AI_ENGINE_AUTH_TOKEN: ci-placeholder-engine-token
+          TLS_CA_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/ca.crt
+          ENGINE_TLS_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.crt
+          ENGINE_TLS_KEY_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.key
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker manifest inspect postgres:17-alpine >/dev/null
+
+      - name: Build repository container images (no push, no startup)
+        if: steps.packaging.outputs.available == 'true'
+        env:
+          APP_DOMAIN: ci-placeholder.example.invalid
+          APP_KEY: ci-placeholder-app-key
+          DB_DATABASE: ci_placeholder_db
+          DB_USERNAME: ci_placeholder_user
+          DB_PASSWORD: ci-placeholder-db-password
+          AI_ENGINE_AUTH_TOKEN: ci-placeholder-engine-token
+          TLS_CA_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/ca.crt
+          ENGINE_TLS_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.crt
+          ENGINE_TLS_KEY_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.key
+        run: docker compose -f docker-compose.yml build api engine web
+
+      - name: Validate Caddyfile syntax (offline container)
+        if: steps.packaging.outputs.available == 'true'
+        run: |
+          docker run --rm --network none \
+            -e APP_DOMAIN=ci-placeholder.example.invalid \
+            -v "${PWD}/docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
