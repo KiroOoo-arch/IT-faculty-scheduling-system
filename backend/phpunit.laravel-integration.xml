@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Guarded Laravel integration-test configuration.
+
+    Targets scheduling_system_testing_isolated, which is already permitted by
+    DatabaseTargetGuard::ALLOWED_DATABASES. Uses tests/bootstrap.laravel-integration.php
+    to enforce DatabaseTargetGuard verification before any PHPUnit test loads.
+    All environment values are forced so a developer shell cannot redirect the
+    suite at a shared or production database.
+
+    Test selection is explicit and auditable: every Feature test file is listed
+    individually. Tests that require PostgreSQL-specific features (pgsql-only,
+    db-check-constraints groups) and IsolatedE2ETest (covered by
+    phpunit.temporary.xml) are excluded here.
+
+    Destructive tests (RefreshDatabase: migrate:fresh, DROP TABLE ... CASCADE)
+    are included; the guard requires DDL rights for any selection that reaches
+    them. Non-destructive tests (DatabaseTransactions) are verified for
+    identity only and run against a role without DDL rights.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.laravel-integration.php"
+         colors="true">
+    <testsuites>
+        <testsuite name="Laravel Integration">
+            <!-- Excluded: IsolatedE2ETest (covered by phpunit.temporary.xml) -->
+            <!-- Excluded: ScheduleTimestampTimezoneTest (pgsql-only group) -->
+            <!-- Excluded: SubjectClassificationTest (db-check-constraints group) -->
+            <file>tests/Feature/AccountThrottleTest.php</file>
+            <file>tests/Feature/AuthLoginTest.php</file>
+            <file>tests/Feature/BulkSubjectReviewTest.php</file>
+            <file>tests/Feature/DemoDatasetSeedTest.php</file>
+            <file>tests/Feature/DepartmentNamingTest.php</file>
+            <file>tests/Feature/DepartmentPreflightTest.php</file>
+            <file>tests/Feature/DepartmentSubjectScopeTest.php</file>
+            <file>tests/Feature/ExampleTest.php</file>
+            <file>tests/Feature/FacultyAvailabilityWindowTest.php</file>
+            <file>tests/Feature/FacultyScheduleReportTest.php</file>
+            <file>tests/Feature/FacultyWorkloadReportTest.php</file>
+            <file>tests/Feature/GenerationLogHistoryTest.php</file>
+            <file>tests/Feature/MasterDataDeletionTest.php</file>
+            <file>tests/Feature/MfaChallengeKeyTest.php</file>
+            <file>tests/Feature/MfaLifecycleChallengeInvalidationTest.php</file>
+            <file>tests/Feature/MfaTest.php</file>
+            <file>tests/Feature/PublishedReferenceGuardTest.php</file>
+            <file>tests/Feature/RecoveryCodeRegenerationAtomicityTest.php</file>
+            <file>tests/Feature/RoomTypeVocabularyTest.php</file>
+            <file>tests/Feature/SanctumStatefulPreparationTest.php</file>
+            <file>tests/Feature/SanctumTokenLifetimeTest.php</file>
+            <file>tests/Feature/ScheduleBatchGenerationTest.php</file>
+            <file>tests/Feature/ScheduleDeleteLifecycleTest.php</file>
+            <file>tests/Feature/ScheduleGenerationConflictTest.php</file>
+            <file>tests/Feature/ScheduleGenerationSectionTest.php</file>
+            <file>tests/Feature/ScheduleSessionConflictTest.php</file>
+            <file>tests/Feature/ScheduleSessionMultiSessionTest.php</file>
+            <file>tests/Feature/ScheduleTimeNormalizationTest.php</file>
+            <file>tests/Feature/SchedulingInputLockTest.php</file>
+            <file>tests/Feature/SectionStudentCountTest.php</file>
+            <file>tests/Feature/SectionSubjectMatchingTest.php</file>
+            <file>tests/Feature/SectionWindowValidationTest.php</file>
+            <file>tests/Feature/SecurityAuditLogTest.php</file>
+            <file>tests/Feature/StatefulCsrfFlowTest.php</file>
+            <file>tests/Feature/SubjectLabConsistencyTest.php</file>
+            <file>tests/Feature/TermsAcceptanceTest.php</file>
+            <file>tests/Feature/TokenRevocationPolicyTest.php</file>
+            <file>tests/Feature/UserApprovalAttributionTest.php</file>
+            <file>tests/Feature/UserMfaChallengeInvalidationTest.php</file>
+            <file>tests/Feature/UserPasswordReauthenticationTest.php</file>
+            <file>tests/Feature/UserReauthenticationThrottleTest.php</file>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
+        <env name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <env name="BROADCAST_CONNECTION" value="null" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="DB_CONNECTION" value="pgsql" force="true"/>
+        <env name="DB_DATABASE" value="scheduling_system_testing_isolated" force="true"/>
+        <env name="DB_HOST" value="127.0.0.1" force="true"/>
+        <env name="DB_PORT" value="5432" force="true"/>
+        <env name="DB_USERNAME" value="its_test_runner" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="PULSE_ENABLED" value="false" force="true"/>
+        <env name="TELESCOPE_ENABLED" value="false" force="true"/>
+        <env name="NIGHTWATCH_ENABLED" value="false" force="true"/>
+    </php>
+</phpunit>
