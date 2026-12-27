@@ -270,6 +270,41 @@ jobs:
           ENGINE_TLS_KEY_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.key
         run: docker compose -f docker-compose.yml build api engine web
 
+      - name: Verify non-root engine TLS key permission model (no startup)
+        if: steps.packaging.outputs.available == 'true'
+        env:
+          APP_DOMAIN: ci-placeholder.example.invalid
+          APP_KEY: ci-placeholder-app-key
+          DB_DATABASE: ci_placeholder_db
+          DB_USERNAME: ci_placeholder_user
+          DB_PASSWORD: ci-placeholder-db-password
+          AI_ENGINE_AUTH_TOKEN: ci-placeholder-engine-token
+          TLS_CA_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/ca.crt
+          ENGINE_TLS_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.crt
+          ENGINE_TLS_KEY_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.key
+        run: |
+          trap 'sudo chown -R "$(id -u):$(id -g)" "${RUNNER_TEMP}/itfss-ci-tls" 2>/dev/null || true' EXIT
+
+          engine_uid="$(docker compose -f docker-compose.yml run --rm --no-deps --entrypoint id engine -u)"
+          engine_gid="$(docker compose -f docker-compose.yml run --rm --no-deps --entrypoint id engine -g)"
+          test -n "${engine_uid}"
+          test "${engine_uid}" != "0"
+          test -n "${engine_gid}"
+
+          # Negative check: 0600 root:root must not be readable by non-root appuser.
+          sudo chown 0:0 "${ENGINE_TLS_KEY_PATH}"
+          sudo chmod 0600 "${ENGINE_TLS_KEY_PATH}"
+          docker compose -f docker-compose.yml run --rm --no-deps --entrypoint sh engine -c \
+            'test ! -r /run/secrets/engine.key'
+
+          # Positive check: 0640 root:<engine_gid> (non-world-readable) + 0644 certs must be readable.
+          sudo chown 0:0 "${TLS_CA_CERT_PATH}" "${ENGINE_TLS_CERT_PATH}"
+          sudo chmod 0644 "${TLS_CA_CERT_PATH}" "${ENGINE_TLS_CERT_PATH}"
+          sudo chown "0:${engine_gid}" "${ENGINE_TLS_KEY_PATH}"
+          sudo chmod 0640 "${ENGINE_TLS_KEY_PATH}"
+          docker compose -f docker-compose.yml run --rm --no-deps --entrypoint sh engine -c \
+            'test -r /run/secrets/engine.crt && test -r /run/secrets/engine.key && test -r /etc/ssl/certs/itfss-internal-ca.crt'
+
       - name: Validate Caddyfile syntax (offline container)
         if: steps.packaging.outputs.available == 'true'
         run: |

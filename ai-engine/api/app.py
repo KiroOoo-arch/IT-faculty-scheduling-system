@@ -610,20 +610,25 @@ def generate_schedule_for_section(section_id: int):
         return result
 
     except psycopg2.Error as e:
-        print(f"DATABASE ERROR: {e}")
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+        sys.stderr.write(
+            f"DATABASE ERROR in generate_schedule_for_section(section_id={section_id}): {type(e).__name__}\n"
+        )
+        raise HTTPException(status_code=500, detail="Database error during schedule generation.")
     except HTTPException:
         raise
     except Exception as e:
         import traceback
-        tb = traceback.format_exc()
-        print("=" * 60)
-        print("PYTHON ERROR TRACEBACK:")
-        print(tb)
-        print("=" * 60)
+        frames = ", ".join(
+            f"{Path(frame.filename).name}:{frame.lineno} in {frame.name}"
+            for frame in traceback.extract_tb(e.__traceback__)
+        )
+        sys.stderr.write(
+            f"UNEXPECTED ERROR in generate_schedule_for_section(section_id={section_id}): "
+            f"{type(e).__name__} ({frames})\n"
+        )
         raise HTTPException(
             status_code=500,
-            detail=f"Unexpected error: {type(e).__name__}: {str(e)}\n\n{tb}",
+            detail=f"Unexpected error during schedule generation: {type(e).__name__}",
         )
 
 

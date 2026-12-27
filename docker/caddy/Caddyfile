@@ -1,0 +1,33 @@
+# ITFSS Production Reverse Proxy & SPA Server (SEC-DEPLOY-VAL-01)
+# Terminates public HTTPS on 80/443, proxies Laravel API/Sanctum/health routes
+# to the internal `api:9000` PHP-FPM service, and serves the built React SPA.
+
+{$APP_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Laravel API, Sanctum CSRF bootstrap, and framework health route
+    @laravel {
+        path /api/* /sanctum/* /up
+    }
+
+    handle @laravel {
+        root * /var/www/html/public
+        php_fastcgi api:9000 {
+            env HTTPS on
+        }
+    }
+
+    # Built React/Vite SPA static assets with client-side router fallback
+    handle {
+        root * /srv/www
+        try_files {path} /index.html
+        file_server
+    }
+}
