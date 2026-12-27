@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use App\Http\Controllers\Concerns\WorkloadMerging;
+use App\Support\ScheduleCompleteness;
 
 /** 
  * ScheduleApprovalController
@@ -95,11 +96,42 @@ class ScheduleApprovalController extends Controller
             ], 422);
         }
 
-        $schedule->update([
-            'status' => 'approved',
-            'approved_by' => $request->user()->id,
-            'approved_at' => now(),
-        ]);
+        // R-001: approval is a state that says the timetable is fit to publish.
+        // Revalidate completeness on the server inside a transaction and with
+        // the schedule row locked, so a concurrent edit cannot complete or
+        // invalidate the schedule between the check and the state change.
+        DB::transaction(function () use ($request, $schedule) {
+            $locked = Schedule::query()->whereKey($schedule->id)->lockForUpdate()->first();
+
+            if ($locked === null) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Schedule not found.',
+                ], 404));
+            }
+
+            if ($locked->status !== 'draft') {
+                throw new HttpResponseException(response()->json([
+                    'message' => "Only draft schedules can be approved. This schedule is currently '{$locked->status}'.",
+                ], 422));
+            }
+
+            $completeness = ScheduleCompleteness::inspect($locked);
+
+            if (! $completeness['ok']) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Cannot approve: the schedule is incomplete or has invalid assignments. Only a complete schedule can be approved for publication.',
+                    'completeness' => $completeness,
+                ], 422));
+            }
+
+            $locked->update([
+                'status' => 'approved',
+                'approved_by' => $request->user()->id,
+                'approved_at' => now(),
+            ]);
+        });
+
+        $schedule->refresh();
 
         return response()->json($schedule->load(['section', 'sessions']));
     }
@@ -118,42 +150,75 @@ class ScheduleApprovalController extends Controller
             ], 422);
         }
 
-        // The sections table stores academic_year and semester_name as
-        // non-nullable strings and SectionController validates both as
-        // required, so a schedule without a fully-termed section cannot be
-        // published. Rejecting here prevents the term filters below from being
-        // skipped (which would silently count schedules from unrelated terms).
-        $section = $schedule->section;
-        if (! $section
-            || $section->academic_year === null || $section->academic_year === ''
-            || $section->semester_name === null || $section->semester_name === '') {
-            return response()->json([
-                'message' => "Cannot publish: the schedule's section is missing required "
-                    . 'academic-year or semester data.',
-            ], 422);
-        }
-
-        $this->checkFacultyTeachingLoad($schedule);
-
-        $conflicts = $this->findPublishConflicts($schedule);
-        if (!empty($conflicts)) {
-            return response()->json([
-                'message' => 'Cannot publish: this schedule conflicts with another approved/published schedule.',
-                'conflicts' => $conflicts,
-            ], 422);
-        }
-
-        // Archive the section's superseded schedules and publish the new one
-        // atomically so a failure mid-way cannot leave the section with two
-        // live schedules or none.
+        // R-001: publication is the authoritative transition. Every gate runs
+        // again inside one transaction with the schedule row locked, from the
+        // fresh stored state, so an earlier approval or a concurrent edit
+        // cannot make the decision stale. Returning from the closure would
+        // commit; refusals throw so the transaction rolls back.
         DB::transaction(function () use ($schedule) {
-            Schedule::where('section_id', $schedule->section_id)
-                ->where('id', '!=', $schedule->id)
+            $locked = Schedule::query()->whereKey($schedule->id)->lockForUpdate()->first();
+
+            if ($locked === null) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Schedule not found.',
+                ], 404));
+            }
+
+            if ($locked->status !== 'approved') {
+                throw new HttpResponseException(response()->json([
+                    'message' => "Only approved schedules can be published. This schedule is currently '{$locked->status}'.",
+                ], 422));
+            }
+
+            // The sections table stores academic_year and semester_name as
+            // non-nullable strings and SectionController validates both as
+            // required, so a schedule without a fully-termed section cannot be
+            // published. Rejecting here prevents the term filters below from
+            // being skipped (which would silently count schedules from
+            // unrelated terms).
+            $section = $locked->section;
+            if (! $section
+                || $section->academic_year === null || $section->academic_year === ''
+                || $section->semester_name === null || $section->semester_name === '') {
+                throw new HttpResponseException(response()->json([
+                    'message' => "Cannot publish: the schedule's section is missing required "
+                        . 'academic-year or semester data.',
+                ], 422));
+            }
+
+            $completeness = ScheduleCompleteness::inspect($locked);
+
+            if (! $completeness['ok']) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Cannot publish: the schedule is incomplete or has invalid assignments. Every required meeting must be covered exactly once.',
+                    'completeness' => $completeness,
+                ], 422));
+            }
+
+            $locked->load(['section', 'sessions.subject', 'sessions.faculty', 'sessions.room']);
+
+            $this->checkFacultyTeachingLoad($locked);
+
+            $conflicts = $this->findPublishConflicts($locked);
+            if (!empty($conflicts)) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Cannot publish: this schedule conflicts with another approved/published schedule.',
+                    'conflicts' => $conflicts,
+                ], 422));
+            }
+
+            // Archive the section's superseded schedules and publish the new one
+            // atomically so a failure mid-way cannot leave the section with two
+            // live schedules or none.
+            Schedule::where('section_id', $locked->section_id)
+                ->where('id', '!=', $locked->id)
                 ->whereIn('status', ['published', 'approved'])
                 ->update(['status' => 'archived']);
 
-            $schedule->update(['status' => 'published']);
+            $locked->update(['status' => 'published']);
         });
+
+        $schedule->refresh();
 
         return response()->json($schedule->load(['section', 'sessions']));
     }

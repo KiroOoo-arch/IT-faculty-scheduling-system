@@ -194,7 +194,8 @@ class TestFacultyQualification(unittest.TestCase):
             rooms=[make_room()],
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         uns = unscheduled(result)
         assert len(uns) == 1
         assert "faculty" in uns[0]["reason"].lower()
@@ -242,7 +243,8 @@ class TestFacultyAvailability(unittest.TestCase):
             rooms=[make_room()],
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         assert len(scheduled(result)) == 0
 
 
@@ -268,7 +270,8 @@ class TestFacultyAvailabilityWindows(unittest.TestCase):
             subjects=[subject], faculty=faculty, rooms=[make_room()],
         )
 
-        assert result["status"] == "INFEASIBLE", result
+        assert result["status"] == "UNKNOWN", result
+        assert result["solver_status"] == "OPTIMAL", result
         assert len(scheduled(result)) == 0
 
     def test_session_inside_declared_hours_is_scheduled(self):
@@ -311,7 +314,8 @@ class TestFacultyAvailabilityWindows(unittest.TestCase):
             subjects=[subject], faculty=faculty, rooms=[make_room()],
         )
 
-        assert result["status"] == "INFEASIBLE", result
+        assert result["status"] == "UNKNOWN", result
+        assert result["solver_status"] == "OPTIMAL", result
         assert len(scheduled(result)) == 0
 
     def test_session_must_fit_within_one_of_several_windows(self):
@@ -400,7 +404,8 @@ class TestRoomTypeMatching(unittest.TestCase):
             faculty=[make_faculty(subject_ids=[1])], rooms=rooms,
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         uns = unscheduled(result)
         assert len(uns) == 1
         assert "room" in uns[0]["reason"].lower()
@@ -415,7 +420,8 @@ class TestRoomTypeMatching(unittest.TestCase):
             faculty=[make_faculty(subject_ids=[1])], rooms=rooms,
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         assert all(not s["is_scheduled"] for s in result["sessions"])
 
 
@@ -454,7 +460,8 @@ class TestRoomCapacity(unittest.TestCase):
             faculty=[make_faculty(subject_ids=[1])], rooms=rooms,
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         assert len(scheduled(result)) == 0
         assert "room" in unscheduled(result)[0]["reason"].lower()
 
@@ -604,7 +611,8 @@ class TestMaxTeachingLoad(unittest.TestCase):
             rooms=[make_room()],
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         assert len(scheduled(result)) == 0
 
     def test_session_fitting_remaining_capacity_is_scheduled(self):
@@ -630,7 +638,8 @@ class TestMaxTeachingLoad(unittest.TestCase):
             rooms=[make_room()],
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         assert len(scheduled(result)) == 0
 
 
@@ -690,7 +699,8 @@ class TestCrossSectionConflicts(unittest.TestCase):
             rooms=rooms, existing_sessions=existing,
         )
 
-        assert result["status"] in ("PARTIAL", "INFEASIBLE")
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         assert len(scheduled(result)) == 0
 
     def test_unrelated_existing_session_does_not_block(self):
@@ -849,7 +859,8 @@ class TestPreferredWindow(unittest.TestCase):
             rooms=[make_room()],
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN"
+        assert result["solver_status"] == "OPTIMAL"
         uns = unscheduled(result)
         assert len(uns) == 1
         assert "window" in uns[0]["reason"].lower()
@@ -883,7 +894,7 @@ class TestUnschedulableBehavior(unittest.TestCase):
         assert bad_lab.get("reason")
 
     def test_everything_blocked_yields_infeasible_with_reasons(self):
-        """Two structurally impossible subjects: INFEASIBLE, both explained."""
+        """Two structurally impossible subjects: conservative UNKNOWN with raw OPTIMAL and reasons (F-001)."""
         s1 = make_subject(subject_id=1, code="A", lecture_hours=0, lab_hours=2,
                           lab_room_type="science_lab")
         s2 = make_subject(subject_id=2, code="B", lecture_hours=2)
@@ -896,8 +907,10 @@ class TestUnschedulableBehavior(unittest.TestCase):
             rooms=rooms,
         )
 
-        assert result["status"] == "INFEASIBLE"
+        assert result["status"] == "UNKNOWN", result
+        assert result["solver_status"] == "OPTIMAL", result
         assert len(scheduled(result)) == 0
+        assert len(result["sessions"]) == 2
         reasons = [s.get("reason", "") for s in result["sessions"]]
         assert any("room" in r.lower() for r in reasons)
         assert any("faculty" in r.lower() for r in reasons)
@@ -935,3 +948,269 @@ class TestUnschedulableBehavior(unittest.TestCase):
             assert isinstance(res["sessions"], list)
             for s in res["sessions"]:
                 assert "subject_id" in s and "session_type" in s and "is_scheduled" in s
+
+
+class TestCpSatStatusMappingR006(unittest.TestCase):
+    """D-01 / R-006 Option A — Truthful CP-SAT status mapping and primary-solution protection."""
+
+    def test_primary_unknown_with_no_solution_returns_unknown(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        subject = make_subject(subject_id=1, code="CS101", lecture_hours=2)
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", return_value=cp_model.UNKNOWN
+        ):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=[subject],
+                faculty=[make_faculty(subject_ids=[1])],
+                rooms=[make_room()],
+            )
+
+        assert result["status"] == "UNKNOWN", result
+        assert result["solver_status"] == "UNKNOWN", result
+        assert scheduled(result) == []
+        assert result["message"] and "time" in result["message"].lower()
+        uns = unscheduled(result)
+        assert len(uns) == 1
+        assert "time" in uns[0]["reason"].lower()
+
+    def test_primary_infeasible_returns_infeasible(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        subject = make_subject(subject_id=1, code="CS101", lecture_hours=2)
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", return_value=cp_model.INFEASIBLE
+        ):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=[subject],
+                faculty=[make_faculty(subject_ids=[1])],
+                rooms=[make_room()],
+            )
+
+        assert result["status"] == "INFEASIBLE", result
+        assert result["solver_status"] == "INFEASIBLE", result
+        assert scheduled(result) == []
+        uns = unscheduled(result)
+        assert len(uns) == 1
+        assert "feasible" in uns[0]["reason"].lower()
+
+    def test_primary_model_invalid_returns_model_invalid(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        subject = make_subject(subject_id=1, code="CS101", lecture_hours=2)
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", return_value=cp_model.MODEL_INVALID
+        ):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=[subject],
+                faculty=[make_faculty(subject_ids=[1])],
+                rooms=[make_room()],
+            )
+
+        assert result["status"] == "MODEL_INVALID", result
+        assert result["solver_status"] == "MODEL_INVALID", result
+        assert scheduled(result) == []
+        assert result["message"] and "invalid" in result["message"].lower()
+        uns = unscheduled(result)
+        assert len(uns) == 1
+        assert "invalid" in uns[0]["reason"].lower()
+
+    def test_primary_feasible_complete_solution_remains_feasible(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        real_solve = cp_model.CpSolver.Solve
+
+        def solve_as_feasible(solver_self, model):
+            real_solve(solver_self, model)
+            return cp_model.FEASIBLE
+
+        subject = make_subject(subject_id=1, code="CS101", lecture_hours=2)
+        with mock.patch.object(cp_model.CpSolver, "Solve", solve_as_feasible):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=[subject],
+                faculty=[make_faculty(subject_ids=[1])],
+                rooms=[make_room()],
+            )
+
+        assert result["status"] == "FEASIBLE", result
+        assert result["solver_status"] == "FEASIBLE", result
+        assert result["message"] is None
+        assert len(scheduled(result)) == 1
+
+    def test_primary_optimal_complete_solution_remains_optimal(self):
+        subject = make_subject(subject_id=1, code="CS101", lecture_hours=2)
+        result = generate_schedule(
+            section=make_section(),
+            subjects=[subject],
+            faculty=[make_faculty(subject_ids=[1])],
+            rooms=[make_room()],
+        )
+
+        assert result["status"] == "OPTIMAL", result
+        assert result["solver_status"] == "OPTIMAL", result
+        assert result["message"] is None
+        assert len(scheduled(result)) == 1
+
+    def test_quality_stage_unknown_preserves_valid_primary_optimal_solution(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        real_solve = cp_model.CpSolver.Solve
+        calls = {"n": 0}
+
+        def primary_optimal_quality_unknown(solver_self, model):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return real_solve(solver_self, model)
+            return cp_model.UNKNOWN
+
+        subjects = [
+            make_subject(subject_id=1, code="CS101", lecture_hours=2),
+            make_subject(subject_id=2, code="CS102", lecture_hours=2),
+        ]
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", primary_optimal_quality_unknown
+        ):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=subjects,
+                faculty=[make_faculty(subject_ids=[1, 2])],
+                rooms=[make_room()],
+            )
+
+        assert calls["n"] == 2, f"Expected primary + quality solve, got {calls['n']}"
+        assert result["status"] == "OPTIMAL", result
+        assert result["solver_status"] == "OPTIMAL", result
+        assert len(scheduled(result)) == 2
+
+    def test_quality_stage_unknown_preserves_valid_primary_feasible_solution(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        real_solve = cp_model.CpSolver.Solve
+        calls = {"n": 0}
+
+        def primary_feasible_quality_unknown(solver_self, model):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                real_solve(solver_self, model)
+                return cp_model.FEASIBLE
+            return cp_model.UNKNOWN
+
+        subjects = [
+            make_subject(subject_id=1, code="CS101", lecture_hours=2),
+            make_subject(subject_id=2, code="CS102", lecture_hours=2),
+        ]
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", primary_feasible_quality_unknown
+        ):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=subjects,
+                faculty=[make_faculty(subject_ids=[1, 2])],
+                rooms=[make_room()],
+            )
+
+        assert calls["n"] == 2, f"Expected primary + quality solve, got {calls['n']}"
+        assert result["status"] == "FEASIBLE", result
+        assert result["solver_status"] == "FEASIBLE", result
+        assert len(scheduled(result)) == 2
+
+    def test_partial_solution_preserved_when_quality_stage_returns_unknown(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        real_solve = cp_model.CpSolver.Solve
+        calls = {"n": 0}
+
+        def primary_ok_quality_unknown(solver_self, model):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return real_solve(solver_self, model)
+            return cp_model.UNKNOWN
+
+        subjects = [
+            make_subject(subject_id=1, code="GOOD1", lecture_hours=2),
+            make_subject(subject_id=2, code="GOOD2", lecture_hours=2),
+            make_subject(subject_id=3, code="NOLAB", lecture_hours=0, lab_hours=2, lab_room_type="science_lab"),
+        ]
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", primary_ok_quality_unknown
+        ):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=subjects,
+                faculty=[make_faculty(subject_ids=[1, 2, 3])],
+                rooms=[make_room(room_id=1, room_type="lecture")],
+            )
+
+        assert calls["n"] == 2, f"Expected primary + quality solve, got {calls['n']}"
+        assert result["status"] == "PARTIAL", result
+        assert result["solver_status"] == "OPTIMAL", result
+        assert len(scheduled(result)) == 2
+        assert len(unscheduled(result)) == 1
+
+    def test_primary_feasible_with_zero_scheduled_returns_unknown_not_infeasible(self):
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        real_solve = cp_model.CpSolver.Solve
+        real_value = cp_model.CpSolver.Value
+
+        def solve_feasible(solver_self, model):
+            real_solve(solver_self, model)
+            return cp_model.FEASIBLE
+
+        def value_zero_scheduled(solver_self, var):
+            if getattr(var, "name", "").endswith("_scheduled"):
+                return 0
+            return real_value(solver_self, var)
+
+        subject = make_subject(subject_id=1, code="CS101", lecture_hours=2)
+        with mock.patch.object(cp_model.CpSolver, "Solve", solve_feasible), \
+             mock.patch.object(cp_model.CpSolver, "Value", value_zero_scheduled):
+            result = generate_schedule(
+                section=make_section(),
+                subjects=[subject],
+                faculty=[make_faculty(subject_ids=[1])],
+                rooms=[make_room()],
+            )
+
+        assert result["status"] == "UNKNOWN", result
+        assert result["solver_status"] == "FEASIBLE", result
+        assert scheduled(result) == []
+
+    def test_all_structurally_unschedulable_empty_model_returns_unknown_with_raw_optimal(self):
+        """F-001: Real production path where all requested sessions are structurally
+        unschedulable (empty session_vars -> constraint-free model returns OPTIMAL)
+        must map to public UNKNOWN while preserving raw solver_status=OPTIMAL and
+        all accurate per-session unscheduled reasons."""
+        s1 = make_subject(
+            subject_id=11, code="LAB-ONLY", lecture_hours=0, lab_hours=2,
+            lab_room_type="science_lab",
+        )
+        s2 = make_subject(subject_id=12, code="NO-FAC", lecture_hours=2)
+        result = generate_schedule(
+            section=make_section(student_count=40),
+            subjects=[s1, s2],
+            faculty=[make_faculty(faculty_id=1, subject_ids=[999])],
+            rooms=[make_room(room_id=1, name="R101", room_type="lecture", capacity=40)],
+        )
+
+        assert result["status"] == "UNKNOWN", result
+        assert result["solver_status"] == "OPTIMAL", result
+        assert len(result["sessions"]) == 2
+        assert scheduled(result) == []
+        uns = unscheduled(result)
+        assert len(uns) == 2
+        by_subj = {s["subject_id"]: s["reason"] for s in uns}
+        assert "science_lab" in by_subj[11].lower() or "room" in by_subj[11].lower()
+        assert "faculty" in by_subj[12].lower()

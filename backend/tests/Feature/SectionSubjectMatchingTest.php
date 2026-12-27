@@ -287,4 +287,113 @@ class SectionSubjectMatchingTest extends TestCase
 
         Http::assertNothingSent();
     }
+
+    // -----------------------------------------------------------------------
+    // R-002 — duplicate subject_ids rejection at create and update boundaries
+    // -----------------------------------------------------------------------
+
+    #[Test]
+    public function store_rejects_duplicate_subject_ids_before_persisting(): void
+    {
+        $subject = Subject::create([
+            'code' => 'DUP101', 'title' => 'Duplicate Test',
+            'classification' => 'minor',
+            'year_level' => 1, 'semester_name' => '1st Semester',
+            'lecture_hours' => 2, 'lab_hours' => 0,
+        ]);
+
+        $response = $this->actingAs($this->admin)->postJson('/api/sections', $this->validSectionPayload([
+            'name' => 'BSIT DUP-1',
+            'subject_ids' => [$subject->id, $subject->id],
+        ]));
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['subject_ids.0', 'subject_ids.1']);
+
+        $this->assertDatabaseMissing('sections', ['name' => 'BSIT DUP-1']);
+        $this->assertDatabaseCount('section_subjects', 0);
+    }
+
+    #[Test]
+    public function store_rejects_equivalent_int_and_string_duplicate_subject_ids(): void
+    {
+        $subject = Subject::create([
+            'code' => 'DUP102', 'title' => 'Duplicate Mixed Type',
+            'classification' => 'minor',
+            'year_level' => 1, 'semester_name' => '1st Semester',
+            'lecture_hours' => 2, 'lab_hours' => 0,
+        ]);
+
+        $response = $this->actingAs($this->admin)->postJson('/api/sections', $this->validSectionPayload([
+            'name' => 'BSIT DUP-2',
+            'subject_ids' => [$subject->id, (string) $subject->id],
+        ]));
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['subject_ids.0', 'subject_ids.1']);
+
+        $this->assertDatabaseMissing('sections', ['name' => 'BSIT DUP-2']);
+        $this->assertDatabaseCount('section_subjects', 0);
+    }
+
+    #[Test]
+    public function update_rejects_duplicate_subject_ids_and_preserves_existing_assignments(): void
+    {
+        $section = $this->makeSection();
+
+        $existing = Subject::create([
+            'code' => 'DUP201', 'title' => 'Existing Subject',
+            'classification' => 'minor',
+            'year_level' => 1, 'semester_name' => '1st Semester',
+            'lecture_hours' => 2, 'lab_hours' => 0,
+        ]);
+
+        $other = Subject::create([
+            'code' => 'DUP202', 'title' => 'Other Subject',
+            'classification' => 'minor',
+            'year_level' => 1, 'semester_name' => '1st Semester',
+            'lecture_hours' => 2, 'lab_hours' => 0,
+        ]);
+
+        $section->subjects()->sync([$existing->id]);
+
+        $response = $this->actingAs($this->admin)->putJson("/api/sections/{$section->id}", [
+            'subject_ids' => [$other->id, $other->id],
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['subject_ids.0', 'subject_ids.1']);
+
+        $this->assertSame([$existing->id], $section->fresh()->subjects()->pluck('subjects.id')->all());
+    }
+
+    #[Test]
+    public function store_and_update_continue_to_accept_unique_subject_ids(): void
+    {
+        $s1 = Subject::create([
+            'code' => 'UNQ101', 'title' => 'Unique 1',
+            'classification' => 'minor',
+            'year_level' => 1, 'semester_name' => '1st Semester',
+            'lecture_hours' => 2, 'lab_hours' => 0,
+        ]);
+        $s2 = Subject::create([
+            'code' => 'UNQ102', 'title' => 'Unique 2',
+            'classification' => 'minor',
+            'year_level' => 1, 'semester_name' => '1st Semester',
+            'lecture_hours' => 3, 'lab_hours' => 0,
+        ]);
+
+        $create = $this->actingAs($this->admin)->postJson('/api/sections', $this->validSectionPayload([
+            'name' => 'BSIT UNQ-1',
+            'subject_ids' => [$s1->id, $s2->id],
+        ]));
+        $create->assertStatus(201);
+        $sectionId = $create->json('id');
+
+        $this->actingAs($this->admin)->putJson("/api/sections/{$sectionId}", [
+            'subject_ids' => [$s1->id],
+        ])->assertOk();
+
+        $this->assertSame([$s1->id], Section::findOrFail($sectionId)->subjects()->pluck('subjects.id')->all());
+    }
 }

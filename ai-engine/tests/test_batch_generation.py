@@ -541,10 +541,11 @@ class TestBatchRouteAndContract(unittest.TestCase):
             self.assertTrue(any(s.get("is_scheduled") for s in body["sessions"]))
 
         # Control: a genuine 24h cap is exceeded (23h + 2h), so the subject
-        # cannot be placed. This would also be the outcome if None were
-        # silently replaced with 24.
+        # cannot be placed. Under D-01 / F-001, Max-SAT optimal objective 0
+        # maps to public UNKNOWN while preserving raw solver_status=OPTIMAL.
         control = generate(24)
-        self.assertEqual(control["status"], "INFEASIBLE")
+        self.assertEqual(control["status"], "UNKNOWN")
+        self.assertEqual(control["solver_status"], "OPTIMAL")
         self.assertFalse(any(s.get("is_scheduled") for s in control["sessions"]))
 
     def test_earlier_generated_sessions_and_faculty_load_carry_forward(self):
@@ -1148,10 +1149,13 @@ class TestCapacityPreflight(unittest.TestCase):
         # The preflight was reached and treated the window as indeterminate.
         self.assertEqual([r["id"] for r in captured["eligible_rows"]], [1])
         self.assertNotEqual(result.get("failure_category"), "capacity_preflight_failed")
-        # The downstream solver reports the section as infeasible rather than
-        # the process raising UnboundLocalError.
+        # Under D-01 / F-001, the empty-model unschedulable section returns
+        # status=UNKNOWN with raw solver_status=OPTIMAL (classified solver_unknown)
+        # rather than raising UnboundLocalError or false capacity preflight.
         self.assertFalse(result["ok"])
-        self.assertEqual(result["failure_category"], "infeasible_section")
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "OPTIMAL")
 
     def test_multiple_qualified_teacher_subjects(self):
         # Subjects with multiple qualified teachers must not trigger
@@ -1625,7 +1629,9 @@ class TestCapacityPreflight(unittest.TestCase):
         self.assertEqual([r["id"] for r in captured["eligible_rows"]], [1])
         self.assertNotEqual(result.get("failure_category"), "capacity_preflight_failed")
         self.assertFalse(result["ok"])
-        self.assertEqual(result["failure_category"], "infeasible_section")
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "OPTIMAL")
 
     # --- Faculty cap data regression ---
 
@@ -1830,7 +1836,9 @@ class TestCapacityPreflight(unittest.TestCase):
         result = self._run(state)
         self.assertFalse(result["ok"])
         self.assertEqual(result["generated"], [])
-        self.assertEqual(result["failure_category"], "infeasible_section")
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "OPTIMAL")
 
     def test_all_zero_cap_faculty_produce_no_assignment(self):
         # Two qualified faculty at zero capacity: the solver must not assign
@@ -1852,7 +1860,9 @@ class TestCapacityPreflight(unittest.TestCase):
         result = self._run(state)
         self.assertFalse(result["ok"])
         self.assertEqual(result["generated"], [])
-        self.assertEqual(result["failure_category"], "infeasible_section")
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "OPTIMAL")
 
     def test_positive_cap_is_enforced_by_the_solver(self):
         # Each qualified faculty can teach at most 4h, but the subject needs
@@ -1874,7 +1884,9 @@ class TestCapacityPreflight(unittest.TestCase):
         result = self._run(state)
         self.assertFalse(result["ok"])
         self.assertEqual(result["generated"], [])
-        self.assertEqual(result["failure_category"], "infeasible_section")
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "OPTIMAL")
 
     def test_exact_cap_workload_is_allowed(self):
         # A 2h subject with a 2h cap and no prior load is exactly at the cap.
@@ -2016,6 +2028,271 @@ class TestCapacityPreflight(unittest.TestCase):
             {1: 52},  # 3120 == 3300 - 180
             3120,
         )
+
+
+class TestBatchSolverStatusClassificationD01(unittest.TestCase):
+    """D-01 / R-006 — Batch failure classification and diagnostic preservation for UNKNOWN and MODEL_INVALID."""
+
+    def _one_section_state(self):
+        return _base_state([
+            {
+                "id": 1, "name": "BIT-1A", "preferred_days": [1],
+                "preferred_start_time": "08:00", "preferred_end_time": "12:00",
+                "student_count": 30, "department_id": 1,
+                "academic_year": "2026-2027", "semester_name": "1st Semester",
+            },
+        ])
+
+    def _two_section_state(self):
+        return _base_state([
+            {
+                "id": 1, "name": "BIT-1A", "preferred_days": [1],
+                "preferred_start_time": "08:00", "preferred_end_time": "12:00",
+                "student_count": 30, "department_id": 1,
+                "academic_year": "2026-2027", "semester_name": "1st Semester",
+            },
+            {
+                "id": 2, "name": "BIT-1B", "preferred_days": [1],
+                "preferred_start_time": "08:00", "preferred_end_time": "12:00",
+                "student_count": 30, "department_id": 1,
+                "academic_year": "2026-2027", "semester_name": "1st Semester",
+            },
+        ])
+
+    def _run(self, state, solver_fn):
+        cur = InMemoryBatchCursor(state)
+        result = batch_generation.run_batch_generation(
+            cur, "2026-2027", "1st Semester",
+            parse_minutes_fn=engine.parse_minutes,
+            parse_preferred_days_fn=engine.parse_preferred_days,
+            read_lunch_settings_fn=engine.read_lunch_settings,
+            solver_fn=solver_fn,
+        )
+        return result, cur
+
+    def test_direct_unknown_classified_as_solver_unknown_with_diagnostics(self):
+        def solver(section, subjects, faculty, rooms, accumulated_sessions):
+            return {
+                "status": "UNKNOWN",
+                "solver_status": "UNKNOWN",
+                "message": "The scheduling engine could not determine a feasible schedule within its time budget.",
+                "sessions": [],
+            }
+
+        result, _ = self._run(self._one_section_state(), solver)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["generated"], [])
+        self.assertEqual(result["validation"], {"passed": False})
+        self.assertEqual(result["sections"][0]["status"], "failed")
+        self.assertEqual(result["sections"][0]["engine_status"], "UNKNOWN")
+        self.assertEqual(result["sections"][0]["solver_status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "UNKNOWN")
+
+    def test_transitional_infeasible_with_raw_unknown_classified_as_solver_unknown(self):
+        def solver(section, subjects, faculty, rooms, accumulated_sessions):
+            return {
+                "status": "INFEASIBLE",
+                "solver_status": "UNKNOWN",
+                "message": "No sessions could be scheduled.",
+                "sessions": [],
+            }
+
+        result, _ = self._run(self._one_section_state(), solver)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["generated"], [])
+        self.assertEqual(result["sections"][0]["engine_status"], "INFEASIBLE")
+        self.assertEqual(result["sections"][0]["solver_status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["status"], "INFEASIBLE")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "UNKNOWN")
+
+    def test_direct_model_invalid_classified_as_solver_model_invalid_not_infeasible(self):
+        def solver(section, subjects, faculty, rooms, accumulated_sessions):
+            return {
+                "status": "MODEL_INVALID",
+                "solver_status": "MODEL_INVALID",
+                "message": "The scheduling model was rejected as invalid by the solver.",
+                "sessions": [],
+            }
+
+        result, _ = self._run(self._one_section_state(), solver)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_model_invalid")
+        self.assertNotEqual(result["failure_category"], "infeasible_section")
+        self.assertEqual(result["generated"], [])
+        self.assertEqual(result["validation"], {"passed": False})
+        self.assertEqual(result["sections"][0]["status"], "failed")
+        self.assertEqual(result["sections"][0]["engine_status"], "MODEL_INVALID")
+        self.assertEqual(result["sections"][0]["solver_status"], "MODEL_INVALID")
+        self.assertEqual(result["diagnostics"][0]["status"], "MODEL_INVALID")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "MODEL_INVALID")
+
+    def test_transitional_infeasible_with_raw_model_invalid_classified_as_solver_model_invalid(self):
+        def solver(section, subjects, faculty, rooms, accumulated_sessions):
+            return {
+                "status": "INFEASIBLE",
+                "solver_status": "MODEL_INVALID",
+                "message": "No sessions could be scheduled.",
+                "sessions": [],
+            }
+
+        result, _ = self._run(self._one_section_state(), solver)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_model_invalid")
+        self.assertEqual(result["sections"][0]["engine_status"], "INFEASIBLE")
+        self.assertEqual(result["sections"][0]["solver_status"], "MODEL_INVALID")
+        self.assertEqual(result["diagnostics"][0]["status"], "INFEASIBLE")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "MODEL_INVALID")
+
+    def test_error_status_classified_as_solver_error_not_infeasible(self):
+        def solver(section, subjects, faculty, rooms, accumulated_sessions):
+            return {
+                "status": "ERROR",
+                "message": "The scheduling engine stopped with an unexpected solver status.",
+                "sessions": [],
+            }
+
+        result, _ = self._run(self._one_section_state(), solver)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_error")
+        self.assertEqual(result["generated"], [])
+        self.assertEqual(result["sections"][0]["engine_status"], "ERROR")
+        self.assertEqual(result["diagnostics"][0]["status"], "ERROR")
+
+    def test_proven_infeasible_remains_infeasible_section(self):
+        for raw_status in ("INFEASIBLE", "OPTIMAL"):
+            def solver(section, subjects, faculty, rooms, accumulated_sessions, rs=raw_status):
+                return {
+                    "status": "INFEASIBLE",
+                    "solver_status": rs,
+                    "message": "No sessions could be scheduled.",
+                    "sessions": [],
+                }
+
+            result, _ = self._run(self._one_section_state(), solver)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["failure_category"], "infeasible_section")
+            self.assertEqual(result["generated"], [])
+            self.assertEqual(result["diagnostics"][0]["status"], "INFEASIBLE")
+            self.assertEqual(result["diagnostics"][0]["solver_status"], raw_status)
+
+    def test_unknown_on_later_section_aborts_batch_with_no_generated_payload(self):
+        def solver(section, subjects, faculty, rooms, accumulated_sessions):
+            if section["id"] == 1:
+                return {
+                    "status": "OPTIMAL",
+                    "solver_status": "OPTIMAL",
+                    "message": None,
+                    "sessions": [{
+                        "subject_id": 10, "faculty_id": 100, "room_id": 1,
+                        "session_type": "lecture", "day_of_week": 1,
+                        "start_time": "08:00", "end_time": "10:00",
+                        "is_scheduled": True,
+                    }],
+                }
+            return {
+                "status": "UNKNOWN",
+                "solver_status": "UNKNOWN",
+                "message": "Solver timed out on section 2.",
+                "sessions": [],
+            }
+
+        result, _ = self._run(self._two_section_state(), solver)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["generated"], [])
+        self.assertEqual(result["sections"][0]["status"], "generated")
+        self.assertEqual(result["sections"][1]["status"], "failed")
+        self.assertEqual(result["sections"][1]["solver_status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["section_id"], 2)
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "UNKNOWN")
+
+    def test_real_scheduler_unknown_propagates_to_solver_unknown_batch_abort(self):
+        from ortools.sat.python import cp_model
+        import scheduler as real_scheduler
+
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", return_value=cp_model.UNKNOWN
+        ):
+            result, _ = self._run(
+                self._one_section_state(),
+                real_scheduler.generate_schedule,
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_unknown")
+        self.assertEqual(result["generated"], [])
+        self.assertEqual(result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "UNKNOWN")
+
+    def test_real_scheduler_model_invalid_propagates_to_solver_model_invalid_batch_abort(self):
+        from ortools.sat.python import cp_model
+        import scheduler as real_scheduler
+
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", return_value=cp_model.MODEL_INVALID
+        ):
+            result, _ = self._run(
+                self._one_section_state(),
+                real_scheduler.generate_schedule,
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_category"], "solver_model_invalid")
+        self.assertEqual(result["generated"], [])
+        self.assertEqual(result["sections"][0]["engine_status"], "MODEL_INVALID")
+        self.assertEqual(result["sections"][0]["solver_status"], "MODEL_INVALID")
+        self.assertEqual(result["diagnostics"][0]["status"], "MODEL_INVALID")
+        self.assertEqual(result["diagnostics"][0]["solver_status"], "MODEL_INVALID")
+
+    def test_public_unknown_with_raw_optimal_classified_as_solver_unknown_preserving_both_statuses(self):
+        """F-001: public UNKNOWN with raw solver_status=OPTIMAL (injected and real
+        all-blocked empty-model path) must abort as solver_unknown without marking
+        success and preserve both status and solver_status in diagnostics."""
+        def injected_solver(section, subjects, faculty, rooms, accumulated_sessions):
+            return {
+                "status": "UNKNOWN",
+                "solver_status": "OPTIMAL",
+                "message": "No sessions could be scheduled. See individual reasons.",
+                "sessions": [
+                    {
+                        "subject_id": 10,
+                        "session_type": "lecture",
+                        "is_scheduled": False,
+                        "reason": "No 'lecture' room is large enough.",
+                    },
+                ],
+            }
+
+        injected_result, _ = self._run(self._one_section_state(), injected_solver)
+        self.assertFalse(injected_result["ok"])
+        self.assertEqual(injected_result["failure_category"], "solver_unknown")
+        self.assertEqual(injected_result["generated"], [])
+        self.assertEqual(injected_result["validation"], {"passed": False})
+        self.assertEqual(injected_result["sections"][0]["status"], "failed")
+        self.assertEqual(injected_result["sections"][0]["engine_status"], "UNKNOWN")
+        self.assertEqual(injected_result["sections"][0]["solver_status"], "OPTIMAL")
+        self.assertEqual(injected_result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(injected_result["diagnostics"][0]["solver_status"], "OPTIMAL")
+
+        import scheduler as real_scheduler
+
+        state = self._one_section_state()
+        for room in state["rooms"]:
+            room["capacity"] = 10  # section has 30 students -> structurally unschedulable
+        real_result, _ = self._run(state, real_scheduler.generate_schedule)
+        self.assertFalse(real_result["ok"])
+        self.assertEqual(real_result["failure_category"], "solver_unknown")
+        self.assertEqual(real_result["generated"], [])
+        self.assertEqual(real_result["validation"], {"passed": False})
+        self.assertEqual(real_result["sections"][0]["status"], "failed")
+        self.assertEqual(real_result["sections"][0]["engine_status"], "UNKNOWN")
+        self.assertEqual(real_result["sections"][0]["solver_status"], "OPTIMAL")
+        self.assertEqual(real_result["diagnostics"][0]["status"], "UNKNOWN")
+        self.assertEqual(real_result["diagnostics"][0]["solver_status"], "OPTIMAL")
 
 
 if __name__ == "__main__":
