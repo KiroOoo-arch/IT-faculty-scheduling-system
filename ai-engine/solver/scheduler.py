@@ -407,7 +407,7 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
                        existing_sessions: list | None = None) -> dict:
     """
     Returns:
-        {"status": "OPTIMAL" | "FEASIBLE" | "PARTIAL" | "INFEASIBLE" | "ERROR",
+        {"status": "OPTIMAL" | "FEASIBLE" | "PARTIAL" | "INFEASIBLE" | "UNKNOWN" | "MODEL_INVALID" | "ERROR",
          "message": str | None,
          "solver_status": str,   # raw CP-SAT status behind the reported arrangement
          "sessions": [
@@ -895,21 +895,41 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
                               "adding a room of the right type, may make room for it.",
                 })
     else:
-        # Solver couldn't even run/find anything — treat every structurally-possible
-        # session as unscheduled with a generic reason.
+        # Solver did not produce a valid primary solution (e.g. UNKNOWN,
+        # INFEASIBLE, MODEL_INVALID) — treat every structurally-possible
+        # session as unscheduled with a reason matching the actual CP-SAT status.
+        if primary_status == cp_model.INFEASIBLE:
+            no_solution_reason = (
+                "No feasible schedule exists for this session under the current "
+                "constraints."
+            )
+        elif primary_status == cp_model.MODEL_INVALID:
+            no_solution_reason = (
+                "The scheduling model was rejected as invalid by the solver."
+            )
+        elif primary_status == cp_model.UNKNOWN:
+            no_solution_reason = (
+                "The scheduling engine ran out of time before it could place this "
+                "session. Try generating again; if it persists, widen the section "
+                "window or faculty availability."
+            )
+        else:
+            no_solution_reason = (
+                "The scheduling engine stopped without producing a solution for "
+                "this session."
+            )
+
         for idx, v in session_vars.items():
             result_sessions.append({
                 "subject_id": v["meta"]["subject_id"],
                 "session_type": v["meta"]["session_type"],
                 "is_scheduled": False,
-                "reason": "The scheduling engine ran out of time before it could place this "
-                          "session. Try generating again; if it persists, widen the section "
-                          "window or faculty availability.",
+                "reason": no_solution_reason,
             })
 
     total = len(sessions_meta)
 
-    if scheduled_count == total:
+    if chosen is not None and scheduled_count == total:
         # `status` reports the PRIMARY scheduling outcome: every required
         # session is placed and, when the primary solve proved it, that this is
         # the maximum. The soft quality solve may still be FEASIBLE rather than
@@ -920,12 +940,40 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
             else "OPTIMAL"
         )
         message = None
-    elif scheduled_count > 0:
+    elif chosen is not None and scheduled_count > 0:
         overall_status = "PARTIAL"
         message = f"{scheduled_count} of {total} sessions scheduled. See individual reasons for the rest."
-    else:
+    elif primary_status == cp_model.INFEASIBLE:
+        # D-01 / R-006 Option A: report public INFEASIBLE only when the
+        # primary CP-SAT solve itself returns cp_model.INFEASIBLE.
         overall_status = "INFEASIBLE"
         message = "No sessions could be scheduled. See individual reasons."
+    elif chosen is not None and primary_status == cp_model.OPTIMAL:
+        # F-001 / R-006 Option A: primary CP-SAT returned OPTIMAL with zero
+        # scheduled sessions (e.g. empty constraint-free model when all
+        # sessions were filtered into `unschedulable`, or Max-SAT optimal
+        # objective 0). Do not report INFEASIBLE without cp_model.INFEASIBLE;
+        # return conservative public UNKNOWN while preserving raw solver_status
+        # ("OPTIMAL") and all per-session unscheduled reasons.
+        overall_status = "UNKNOWN"
+        message = "No sessions could be scheduled. See individual reasons."
+    elif primary_status == cp_model.UNKNOWN or (
+        chosen is not None and primary_status == cp_model.FEASIBLE
+    ):
+        # D-01 / R-006 Option A: CP-SAT UNKNOWN (or a time-limited FEASIBLE
+        # stop on the trivial 0-session assignment) does NOT prove infeasibility.
+        overall_status = "UNKNOWN"
+        message = (
+            "The scheduling engine could not determine a feasible schedule "
+            "within its time budget. Try generating again; if it persists, "
+            "widen the section window or faculty availability."
+        )
+    elif primary_status == cp_model.MODEL_INVALID:
+        overall_status = "MODEL_INVALID"
+        message = "The scheduling model was rejected as invalid by the solver."
+    else:
+        overall_status = "ERROR"
+        message = "The scheduling engine stopped with an unexpected solver status."
 
     return {
         "status": overall_status,

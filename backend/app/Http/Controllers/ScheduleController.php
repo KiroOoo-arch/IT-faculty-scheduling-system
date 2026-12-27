@@ -849,10 +849,8 @@ class ScheduleController extends Controller
                     || ! is_int($session['day_of_week'] ?? null)
                     || $session['day_of_week'] < 1
                     || $session['day_of_week'] > 7
-                    || ! is_string($session['start_time'] ?? null)
-                    || ! preg_match('/^\d{2}:\d{2}$/', $session['start_time'])
-                    || ! is_string($session['end_time'] ?? null)
-                    || ! preg_match('/^\d{2}:\d{2}$/', $session['end_time'])) {
+                    || ! $this->isValidWallClockTime($session['start_time'] ?? null)
+                    || ! $this->isValidWallClockTime($session['end_time'] ?? null)) {
                     return false;
                 }
             }
@@ -1025,6 +1023,7 @@ class ScheduleController extends Controller
             $failureMessage = $result['message'] ?? match ($result['status']) {
                 'INFEASIBLE' => 'No feasible schedule found.',
                 'UNKNOWN' => 'The scheduling engine could not determine a schedule within its time budget.',
+                'MODEL_INVALID' => 'The scheduling model was rejected as invalid by the solver.',
                 default => 'No complete schedule was produced.',
             };
 
@@ -1273,7 +1272,7 @@ class ScheduleController extends Controller
     private function isValidWallClockTime(mixed $value): bool
     {
         return is_string($value)
-            && preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $value) === 1;
+            && preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D', $value) === 1;
     }
 
     /** 
@@ -1291,8 +1290,6 @@ class ScheduleController extends Controller
      */
     private function findGeneratedConflicts(Section $section, array $scheduled): array
     {
-        $conflicts = [];
-
         $external = ScheduleSession::with(['schedule.section', 'room'])
             ->whereHas('schedule', function ($q) use ($section) {
                 $q->where('section_id', '!=', $section->id)
@@ -1303,6 +1300,21 @@ class ScheduleController extends Controller
                   });
             })
             ->get();
+
+        return $this->detectGeneratedConflicts($scheduled, $external);
+    }
+
+    /**
+     * Compare generated candidate sessions against sibling live sessions and
+     * build human-readable conflict descriptions.
+     *
+     * @param  array<int, array<string, mixed>>  $scheduled
+     * @param  iterable<object>  $external
+     * @return array<int, string>
+     */
+    private function detectGeneratedConflicts(array $scheduled, iterable $external): array
+    {
+        $conflicts = [];
 
         foreach ($scheduled as $candidate) {
             $cStart = substr($candidate['start_time'], 0, 5);
@@ -1326,15 +1338,15 @@ class ScheduleController extends Controller
                 $otherSection = $other->schedule?->section?->name ?? "schedule #{$other->schedule_id}";
 
                 if ((int) $candidate['faculty_id'] === (int) $other->faculty_id) {
-                    $conflicts[] = "Faculty is already teaching day {$other->day_of_week} " .
-$this->twelveHourRange($oStart, $oEnd) 
-                        . "in section {$otherSection} (schedule #{$other->schedule_id}).";
+                    $conflicts[] = "Faculty is already teaching day {$other->day_of_week} "
+                        . $this->twelveHourRange($oStart, $oEnd)
+                        . " in section {$otherSection} (schedule #{$other->schedule_id}).";
                 }
 
                 if ((int) $candidate['room_id'] === (int) $other->room_id) {
                     $roomName = $other->room->name ?? "room #{$other->room_id}";
                     $conflicts[] = "Room '{$roomName}' is already booked day {$other->day_of_week} "
-                        . $this->twelveHourRange($oStart, $oEnd) . "in section {$otherSection} (schedule #{$other->schedule_id}).";
+                        . $this->twelveHourRange($oStart, $oEnd) . " in section {$otherSection} (schedule #{$other->schedule_id}).";
                 }
             }
         }

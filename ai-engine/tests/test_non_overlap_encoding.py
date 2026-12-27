@@ -379,15 +379,37 @@ class TestSolverStatusReported(unittest.TestCase):
         assert result["solver_status"] in ALLOWED_SOLVER_STATUSES
 
     def test_infeasible_status_vocabulary_is_unchanged(self):
-        result = generate_schedule(
+        from unittest import mock
+        from ortools.sat.python import cp_model
+
+        # D-01 / F-001: when all sessions are structurally filtered out, CP-SAT
+        # solves an empty model as OPTIMAL; public status stays conservative
+        # UNKNOWN while exposing raw solver_status=OPTIMAL.
+        empty_model_result = generate_schedule(
             section=make_section(),
             subjects=[lecture_subject(1, "AAA")],
             faculty=[make_faculty(1, [999])],  # nobody qualified
             rooms=[make_room(1, "lecture")],
         )
 
-        assert result["status"] == "INFEASIBLE"
-        assert result["solver_status"] in ALLOWED_SOLVER_STATUSES
+        assert empty_model_result["status"] == "UNKNOWN"
+        assert empty_model_result["solver_status"] == "OPTIMAL"
+        assert empty_model_result["solver_status"] in ALLOWED_SOLVER_STATUSES
+
+        # Genuine primary cp_model.INFEASIBLE still reports INFEASIBLE.
+        with mock.patch.object(
+            cp_model.CpSolver, "Solve", return_value=cp_model.INFEASIBLE
+        ):
+            infeasible_result = generate_schedule(
+                section=make_section(),
+                subjects=[lecture_subject(1, "AAA")],
+                faculty=[make_faculty(1, [1])],
+                rooms=[make_room(1, "lecture")],
+            )
+
+        assert infeasible_result["status"] == "INFEASIBLE"
+        assert infeasible_result["solver_status"] == "INFEASIBLE"
+        assert infeasible_result["solver_status"] in ALLOWED_SOLVER_STATUSES
 
 
 if __name__ == "__main__":

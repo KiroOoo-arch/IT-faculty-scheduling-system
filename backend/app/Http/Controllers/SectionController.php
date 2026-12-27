@@ -8,7 +8,9 @@ use App\Models\Schedule;
 use App\Models\ScheduleSession;
 use App\Models\Section;
 use App\Models\Subject;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class SectionController extends Controller
 {
@@ -147,7 +149,7 @@ class SectionController extends Controller
             // The client may explicitly override this by providing a department_id.
             'department_id' => 'sometimes|nullable|integer|exists:departments,id',
             'subject_ids' => 'sometimes|array',
-            'subject_ids.*' => 'exists:subjects,id',
+            'subject_ids.*' => 'distinct|exists:subjects,id',
         ]);
 
         // Auto-compute department from name prefix if not explicitly provided
@@ -216,10 +218,25 @@ class SectionController extends Controller
 
         $attributes['department_id'] = $finalDepartmentId;
 
-        $section = Section::create($attributes);
+        try {
+            $section = DB::transaction(function () use ($attributes, $validated) {
+                $section = Section::create($attributes);
 
-        if (!empty($validated['subject_ids'])) {
-            $section->subjects()->sync($validated['subject_ids']);
+                if (!empty($validated['subject_ids'])) {
+                    $section->subjects()->sync($validated['subject_ids']);
+                }
+
+                return $section;
+            });
+        } catch (QueryException $e) {
+            if ($this->isSectionSubjectsUniqueViolation($e)) {
+                return response()->json([
+                    'message' => 'One or more subjects are already assigned to this section.',
+                    'errors' => ['subject_ids' => ['Duplicate subject assignment detected.']],
+                ], 409);
+            }
+
+            throw $e;
         }
 
         return response()->json($section->load(['department', 'subjects.department']), 201);
@@ -251,7 +268,7 @@ class SectionController extends Controller
             'student_count' => 'sometimes|integer|min:1|max:1000',
             'department_id' => 'sometimes|nullable|integer|exists:departments,id',
             'subject_ids' => 'sometimes|array',
-            'subject_ids.*' => 'exists:subjects,id',
+            'subject_ids.*' => 'distinct|exists:subjects,id',
         ]);
 
         // Effective values: submitted changes merged over the section's current state
@@ -316,13 +333,117 @@ class SectionController extends Controller
             }
         }
 
-        $section->update(collect($validated)->except('subject_ids')->toArray());
+        try {
+            DB::transaction(function () use ($section, $validated) {
+                $section->update(collect($validated)->except('subject_ids')->toArray());
 
-        if (isset($validated['subject_ids'])) {
-            $section->subjects()->sync($validated['subject_ids']);
+                if (isset($validated['subject_ids'])) {
+                    $section->subjects()->sync($validated['subject_ids']);
+                }
+            });
+        } catch (QueryException $e) {
+            if ($this->isSectionSubjectsUniqueViolation($e)) {
+                return response()->json([
+                    'message' => 'One or more subjects are already assigned to this section.',
+                    'errors' => ['subject_ids' => ['Duplicate subject assignment detected.']],
+                ], 409);
+            }
+
+            throw $e;
         }
 
         return response()->json($section->load(['department', 'subjects.department']));
+    }
+
+    /**
+     * Determine whether a QueryException is the composite unique violation on
+     * section_subjects(section_id, subject_id). Only this specific constraint
+     * on this specific driver is translated into a 409 Conflict; every other
+     * QueryException is rethrown as a real error.
+     *
+     * The actual configured database driver is resolved from the exception's
+     * connection name via the application config — a connection named
+     * `postgres_test` configured with driver `pgsql` is treated as PostgreSQL,
+     * while a connection named `pgsql` configured with another driver is not.
+     *
+     * PostgreSQL: driver 'pgsql', SQLSTATE 23505, constraint name
+     * section_subjects_section_id_subject_id_unique in the native diagnostic.
+     *
+     * SQLite: driver 'sqlite', SQLSTATE 23000, exact composite column
+     * reference section_subjects.section_id, section_subjects.subject_id in
+     * the native diagnostic.
+     *
+     * Other drivers, different constraints, or missing diagnostics fail closed.
+     */
+    private function isSectionSubjectsUniqueViolation(QueryException $e): bool
+    {
+        $connectionName = $e->getConnectionName();
+        $driver = config("database.connections.{$connectionName}.driver", null);
+
+        if ($driver === null) {
+            return false;
+        }
+
+        $code = (string) $e->getCode();
+
+        // PostgreSQL: correct configured driver, correct SQLSTATE, exact constraint name.
+        if ($driver === 'pgsql' && $code === '23505' && $this->hasPgsqlUniqueConstraint($e)) {
+            return true;
+        }
+
+        // SQLite: correct configured driver, correct SQLSTATE, exact composite columns.
+        if ($driver === 'sqlite' && $code === '23000' && $this->hasSqliteCompositeUniqueColumns($e)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Check whether the native PDO diagnostic identifies the exact
+     * section_subjects_section_id_subject_id_unique constraint.
+     * Prefers the underlying PDOException's errorInfo driver message over
+     * the QueryException's formatted message (which may include SQL and bindings).
+     */
+    private function hasPgsqlUniqueConstraint(QueryException $e): bool
+    {
+        $diagnostic = $this->getPdoNativeDiagnostic($e);
+        if ($diagnostic === null) {
+            return false;
+        }
+        return str_contains($diagnostic, 'section_subjects_section_id_subject_id_unique');
+    }
+
+    /**
+     * Check whether the native PDO diagnostic identifies the exact composite
+     * columns section_subjects.section_id, section_subjects.subject_id.
+     * Prefers the underlying PDOException's errorInfo driver message over
+     * the QueryException's formatted message.
+     */
+    private function hasSqliteCompositeUniqueColumns(QueryException $e): bool
+    {
+        $diagnostic = $this->getPdoNativeDiagnostic($e);
+        if ($diagnostic === null) {
+            return false;
+        }
+        return str_contains($diagnostic, 'UNIQUE constraint failed: section_subjects.section_id, section_subjects.subject_id');
+    }
+
+    /**
+     * Extract the native PDO driver diagnostic message from the exception chain.
+     * Returns null when no usable diagnostic is available (fail closed).
+     */
+    private function getPdoNativeDiagnostic(QueryException $e): ?string
+    {
+        $previous = $e->getPrevious();
+        if ($previous instanceof \PDOException) {
+            // Prefer the native errorInfo driver message when available.
+            if ($previous->errorInfo !== null && isset($previous->errorInfo[2])) {
+                return (string) $previous->errorInfo[2];
+            }
+            return $previous->getMessage();
+        }
+        return null;
     }
 
     public function destroy(Request $request, Section $section)

@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import { shouldInterceptUnauthorized } from './logoutFlow'
 
 /**
  * The shared session module: the context object, its hook, the API base URL
@@ -19,7 +20,7 @@ type AuthContextType = {
   user: User | null
   token: string | null
   login: (email: string, password: string) => Promise<void>
-  logout: () => void
+  logout: () => Promise<void>
 }
 
 export const AuthContext = createContext<AuthContextType | null>(null)
@@ -65,9 +66,10 @@ function installSessionExpiryInterceptor() {
             ? input.url
             : String(input)
 
-      // The login endpoints answer 401 for "not signed in"; those must not
-      // wipe the session or trigger a redirect loop.
-      if (!url.includes("/login")) {
+      // The login and logout endpoints handle 401 themselves: `/login` answers
+      // 401 for bad credentials and `/logout` always completes its own cleanup
+      // in `finally`, so neither should trigger a duplicate redirect race.
+      if (shouldInterceptUnauthorized(url)) {
         clearStoredSession()
         redirectToLogin()
       }

@@ -575,6 +575,29 @@ def _capacity_preflight(
     return False, None, diagnostics
 
 
+def _classify_section_failure(status: Any, solver_status: Any) -> str:
+    """Classify a non-success section solver result for batch abort (D-01 / R-006).
+
+    - Public ``UNKNOWN`` (or transitional ``INFEASIBLE`` with raw
+      ``solver_status == "UNKNOWN"``) is classified as ``solver_unknown``.
+    - Public ``MODEL_INVALID`` (or transitional ``INFEASIBLE`` with raw
+      ``solver_status == "MODEL_INVALID"``) is classified as
+      ``solver_model_invalid``.
+    - Public ``ERROR`` is classified as ``solver_error``.
+    - Proven ``INFEASIBLE`` (and ``PARTIAL`` / other incomplete outcomes) keep
+      ``infeasible_section``.
+    """
+    if status == "UNKNOWN" or (status == "INFEASIBLE" and solver_status == "UNKNOWN"):
+        return "solver_unknown"
+    if status == "MODEL_INVALID" or (
+        status == "INFEASIBLE" and solver_status == "MODEL_INVALID"
+    ):
+        return "solver_model_invalid"
+    if status == "ERROR":
+        return "solver_error"
+    return "infeasible_section"
+
+
 def _aborted_response(
     academic_year: str,
     semester_name: str,
@@ -934,14 +957,31 @@ def run_batch_generation(
 
         status = result.get("status") if isinstance(result, dict) else None
         if status not in ("OPTIMAL", "FEASIBLE"):
+            solver_status = result.get("solver_status") if isinstance(result, dict) else None
+            failure_category = _classify_section_failure(status, solver_status)
             reason = (
                 (result.get("message") if isinstance(result, dict) else None)
                 or f"Section {sec_id} could not be completely scheduled (status: {status})."
             )
-            sections_report.append({"section_id": sec_id, "status": "failed", "reason": reason})
-            diagnostics.append({"section_id": sec_id, "status": status, "reason": reason})
+            section_entry: dict[str, Any] = {
+                "section_id": sec_id,
+                "status": "failed",
+                "reason": reason,
+            }
+            diagnostic_entry: dict[str, Any] = {
+                "section_id": sec_id,
+                "status": status,
+                "reason": reason,
+            }
+            if status is not None:
+                section_entry["engine_status"] = status
+            if solver_status is not None:
+                section_entry["solver_status"] = solver_status
+                diagnostic_entry["solver_status"] = solver_status
+            sections_report.append(section_entry)
+            diagnostics.append(diagnostic_entry)
             return _aborted_response(
-                academic_year, semester_name, "infeasible_section",
+                academic_year, semester_name, failure_category,
                 sections_report, preserved, order, diagnostics,
             )
 
