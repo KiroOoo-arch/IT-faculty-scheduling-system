@@ -59,7 +59,7 @@ jobs:
       - name: Verify frontend sources
         if: hashFiles('frontend/package.json') != ''
         run: |
-          test -f package.json
+          test -f frontend/package.json
           echo "frontend sources: present"
 
       # Installs exactly what the committed lockfile pins. Runs from frontend/
