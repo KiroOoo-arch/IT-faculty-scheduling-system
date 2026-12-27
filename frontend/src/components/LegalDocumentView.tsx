@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { SYSTEM_NAME, SYSTEM_ORG } from '../constants/system'
 import { LEGAL_DOCUMENTS, type LegalDocumentContent } from '../constants/legal'
 import { contactLines, fetchLegalMeta, formatLegalDate, type LegalMeta } from '../utils/legal'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/auth'
 
 /**
  * Renders one legal document: the Privacy Policy or the Terms of Use.

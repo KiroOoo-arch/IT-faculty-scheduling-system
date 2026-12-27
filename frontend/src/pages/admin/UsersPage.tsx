@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useAuth, API_BASE_URL } from '../../context/AuthContext'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAuth, API_BASE_URL } from '../../context/auth'
 
 type User = {
   id: number
@@ -8,30 +8,90 @@ type User = {
   role: string
 }
 
+const UNLOADED = Symbol('unloaded')
+
+async function requestUsers(authToken: string | null, signal: AbortSignal): Promise<User[]> {
+  const res = await fetch(`${API_BASE_URL}/users`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+    signal,
+  })
+  const data = await res.json()
+  return Array.isArray(data) ? data : []
+}
+
 export default function UsersPage() {
   const { token } = useAuth()
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadedToken, setLoadedToken] = useState<string | null | typeof UNLOADED>(UNLOADED)
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'admin' })
   const [editing, setEditing] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const requestIdRef = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
 
-  async function fetchUsers() {
+  const isLoading = loading || loadedToken !== token
+
+  const fetchUsers = useCallback(async () => {
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const requestId = ++requestIdRef.current
+
     setLoading(true)
     try {
-      const res = await fetch(`${API_BASE_URL}/users`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const data = await res.json()
-      setUsers(Array.isArray(data) ? data : [])
+      const data = await requestUsers(token, controller.signal)
+      if (controller.signal.aborted || requestIdRef.current !== requestId) return
+      setUsers(data)
+      setError('')
     } catch {
+      if (controller.signal.aborted || requestIdRef.current !== requestId) return
       setError('Failed to load users')
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted && requestIdRef.current === requestId) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null
+        }
+        setLoadedToken(token)
+        setLoading(false)
+      }
     }
-  }
+  }, [token])
 
-  useEffect(() => { fetchUsers() }, [])
+  useEffect(() => {
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const requestId = ++requestIdRef.current
+
+    async function loadUsers() {
+      try {
+        const data = await requestUsers(token, controller.signal)
+        if (controller.signal.aborted || requestIdRef.current !== requestId) return
+        setUsers(data)
+        setError('')
+      } catch {
+        if (controller.signal.aborted || requestIdRef.current !== requestId) return
+        setError('Failed to load users')
+      } finally {
+        if (!controller.signal.aborted && requestIdRef.current === requestId) {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null
+          }
+          setLoadedToken(token)
+          setLoading(false)
+        }
+      }
+    }
+
+    void loadUsers()
+
+    return () => {
+      controller.abort()
+      abortControllerRef.current?.abort()
+      abortControllerRef.current = null
+    }
+  }, [token])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -149,8 +209,8 @@ export default function UsersPage() {
         {/* Table */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
           <h2 className="text-lg font-semibold text-gray-800 p-4 border-b border-gray-200">All Users</h2>
-          {loading && <p className="text-gray-500 p-4">Loading...</p>}
-          {!loading && (
+          {isLoading && <p className="text-gray-500 p-4">Loading...</p>}
+          {!isLoading && (
             <table className="w-full text-left">
               <thead className="bg-gray-800 text-white">
                 <tr>

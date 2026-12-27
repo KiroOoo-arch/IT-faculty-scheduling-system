@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useAuth, API_BASE_URL } from '../../context/auth'
 
 type FacultyWorkload = {
@@ -66,6 +66,75 @@ type SectionSummaryItem = {
 
 type Tab = 'overview' | 'faculty' | 'rooms' | 'sections' | 'conflicts'
 
+type ReportsFetchResult = {
+  scheduleStatus?: { statuses: ScheduleStatusItem[]; total: number }
+  facultyWorkload?: FacultyWorkload[]
+  rooms?: RoomUtil[]
+  sectionSummary?: SectionSummaryItem[]
+  conflicts?: ConflictLog[]
+  failures: string[]
+}
+
+async function fetchReportsData(
+  authHeaders: Record<string, string>,
+  signal: AbortSignal,
+): Promise<ReportsFetchResult> {
+  const [statusRes, facRes, roomRes, secRes, conRes] = await Promise.all([
+    fetch(`${API_BASE_URL}/reports/schedule-status`, { headers: authHeaders, signal }),
+    fetch(`${API_BASE_URL}/reports/faculty-workload`, { headers: authHeaders, signal }),
+    fetch(`${API_BASE_URL}/reports/room-utilization`, { headers: authHeaders, signal }),
+    fetch(`${API_BASE_URL}/reports/section-summary`, { headers: authHeaders, signal }),
+    fetch(`${API_BASE_URL}/reports/conflicts`, { headers: authHeaders, signal }),
+  ])
+
+  // A non-OK response is a failure, not an empty dataset. Collect every
+  // failed endpoint so one bad response is never silently presented as a
+  // complete report.
+  const result: ReportsFetchResult = { failures: [] }
+
+  if (statusRes.ok) {
+    const data = await statusRes.json()
+    result.scheduleStatus = {
+      statuses: data.statuses || [],
+      total: data.total || 0,
+    }
+  } else {
+    result.failures.push(`schedule status (HTTP ${statusRes.status})`)
+  }
+
+  if (facRes.ok) {
+    const data = await facRes.json()
+    result.facultyWorkload = Array.isArray(data) ? data : []
+  } else {
+    // An empty roster and a failed request would look identical in the
+    // table; name the failure so the two are never confused.
+    result.failures.push(`faculty workload (HTTP ${facRes.status})`)
+  }
+
+  if (roomRes.ok) {
+    const data = await roomRes.json()
+    result.rooms = Array.isArray(data) ? data : []
+  } else {
+    result.failures.push(`room utilization (HTTP ${roomRes.status})`)
+  }
+
+  if (secRes.ok) {
+    const data = await secRes.json()
+    result.sectionSummary = Array.isArray(data) ? data : []
+  } else {
+    result.failures.push(`section summary (HTTP ${secRes.status})`)
+  }
+
+  if (conRes.ok) {
+    const data = await conRes.json()
+    result.conflicts = Array.isArray(data) ? data : []
+  } else {
+    result.failures.push(`generation logs (HTTP ${conRes.status})`)
+  }
+
+  return result
+}
+
 export default function ReportsPage() {
   const { token, logout } = useAuth()
   const [activeTab, setActiveTab] = useState<Tab>('overview')
@@ -82,6 +151,8 @@ export default function ReportsPage() {
   // Which generation-log entries have their raw JSON inspector open. Collapsed
   // by default, so the log reads as prose until someone wants the exact payload.
   const [rawOpen, setRawOpen] = useState<Record<number, boolean>>({})
+  const requestIdRef = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
 
   const headers = useCallback(function headers() {
     return {
@@ -91,77 +162,88 @@ export default function ReportsPage() {
     }
   }, [token])
 
+  const applyReportsResult = useCallback((result: ReportsFetchResult) => {
+    if (result.scheduleStatus) {
+      setScheduleStatus(result.scheduleStatus.statuses)
+      setTotalSchedules(result.scheduleStatus.total)
+    }
+    if (result.facultyWorkload) {
+      setFacultyWorkload(result.facultyWorkload)
+    }
+    if (result.rooms) {
+      setRooms(result.rooms)
+    }
+    if (result.sectionSummary) {
+      setSectionSummary(result.sectionSummary)
+    }
+    if (result.conflicts) {
+      setConflicts(result.conflicts)
+    }
+    setError(result.failures.length > 0 ? `Failed to load: ${result.failures.join(', ')}.` : '')
+  }, [])
+
   const fetchAll = useCallback(async () => {
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const requestId = ++requestIdRef.current
+
     // A retry must be able to clear a stale error from the previous attempt;
     // if this attempt fails again the branches below set a fresh message.
     setError('')
     try {
-      const [statusRes, facRes, roomRes, secRes, conRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/reports/schedule-status`, { headers: headers() }),
-        fetch(`${API_BASE_URL}/reports/faculty-workload`, { headers: headers() }),
-        fetch(`${API_BASE_URL}/reports/room-utilization`, { headers: headers() }),
-        fetch(`${API_BASE_URL}/reports/section-summary`, { headers: headers() }),
-        fetch(`${API_BASE_URL}/reports/conflicts`, { headers: headers() }),
-      ])
-
-      // A non-OK response is a failure, not an empty dataset. Collect every
-      // failed endpoint so one bad response is never silently presented as a
-      // complete report.
-      const failures: string[] = []
-
-      if (statusRes.ok) {
-        const data = await statusRes.json()
-        setScheduleStatus(data.statuses || [])
-        setTotalSchedules(data.total || 0)
-      } else {
-        failures.push(`schedule status (HTTP ${statusRes.status})`)
-      }
-
-      if (facRes.ok) {
-        const data = await facRes.json()
-        setFacultyWorkload(Array.isArray(data) ? data : [])
-      } else {
-        // An empty roster and a failed request would look identical in the
-        // table; name the failure so the two are never confused.
-        failures.push(`faculty workload (HTTP ${facRes.status})`)
-      }
-
-      if (roomRes.ok) {
-        const data = await roomRes.json()
-        setRooms(Array.isArray(data) ? data : [])
-      } else {
-        failures.push(`room utilization (HTTP ${roomRes.status})`)
-      }
-
-      if (secRes.ok) {
-        const data = await secRes.json()
-        setSectionSummary(Array.isArray(data) ? data : [])
-      } else {
-        failures.push(`section summary (HTTP ${secRes.status})`)
-      }
-
-      if (conRes.ok) {
-        const data = await conRes.json()
-        setConflicts(Array.isArray(data) ? data : [])
-      } else {
-        failures.push(`generation logs (HTTP ${conRes.status})`)
-      }
-
-      if (failures.length > 0) {
-        setError(`Failed to load: ${failures.join(', ')}.`)
-      }
+      const result = await fetchReportsData(headers(), controller.signal)
+      if (controller.signal.aborted || requestIdRef.current !== requestId) return
+      applyReportsResult(result)
     } catch (err) {
+      if (controller.signal.aborted || requestIdRef.current !== requestId) return
       // Thrown by fetch (network) or by a .json() body (malformed payload).
       const detail = err instanceof Error ? err.message : String(err)
       setError(`Failed to load reports: ${detail}`)
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted && requestIdRef.current === requestId) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null
+        }
+        setLoading(false)
+      }
     }
-  }, [headers])
+  }, [headers, applyReportsResult])
 
   useEffect(() => {
-    void fetchAll()
-  }, [fetchAll])
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const requestId = ++requestIdRef.current
+
+    async function loadReports() {
+      try {
+        const result = await fetchReportsData(headers(), controller.signal)
+        if (controller.signal.aborted || requestIdRef.current !== requestId) return
+        applyReportsResult(result)
+      } catch (err) {
+        if (controller.signal.aborted || requestIdRef.current !== requestId) return
+        // Thrown by fetch (network) or by a .json() body (malformed payload).
+        const detail = err instanceof Error ? err.message : String(err)
+        setError(`Failed to load reports: ${detail}`)
+      } finally {
+        if (!controller.signal.aborted && requestIdRef.current === requestId) {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null
+          }
+          setLoading(false)
+        }
+      }
+    }
+
+    void loadReports()
+
+    return () => {
+      controller.abort()
+      abortControllerRef.current?.abort()
+      abortControllerRef.current = null
+    }
+  }, [headers, applyReportsResult])
 
   async function clearGenerationLogs() {
     if (!confirm('Delete the entire schedule generation history? This cannot be undone.')) return

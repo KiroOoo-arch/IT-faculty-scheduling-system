@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '../context/AuthContext'
+import { API_BASE_URL } from '../context/auth'
 
 /**
  * The server's half of the legal documents: which version is current, the

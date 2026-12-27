@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/auth'
 import { PRIVACY_POLICY, TERMS_ACCEPTANCE_POINTS, TERMS_OF_USE } from '../constants/legal'
 import {
   fetchAcceptanceStatus,

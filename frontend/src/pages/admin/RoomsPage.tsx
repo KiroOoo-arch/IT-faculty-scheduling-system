@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useAuth, API_BASE_URL } from '../../context/AuthContext'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAuth, API_BASE_URL } from '../../context/auth'
 import { Link } from 'react-router-dom'
 import { ROOM_TYPES } from '../../constants/roomTypes'
 
@@ -12,33 +12,90 @@ type Room = {
 }
 
 const emptyForm = { name: '', type: 'lecture', capacity: 30, status: 'available' }
+const UNLOADED = Symbol('unloaded')
+
+async function requestRooms(authToken: string | null, signal: AbortSignal): Promise<Room[]> {
+  const response = await fetch(`${API_BASE_URL}/rooms`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+    signal,
+  })
+  if (!response.ok) throw new Error('Failed to load rooms')
+  return (await response.json()) as Room[]
+}
 
 export default function RoomsPage() {
   const { token } = useAuth()
   const [rooms, setRooms] = useState<Room[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadedToken, setLoadedToken] = useState<string | null | typeof UNLOADED>(UNLOADED)
   const [error, setError] = useState('')
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
+  const requestIdRef = useRef(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
 
-  async function fetchRooms() {
+  const isLoading = loading || loadedToken !== token
+
+  const fetchRooms = useCallback(async () => {
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const requestId = ++requestIdRef.current
+
     setLoading(true)
     try {
-      const response = await fetch(`${API_BASE_URL}/rooms`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (!response.ok) throw new Error('Failed to load rooms')
-      setRooms(await response.json())
+      const data = await requestRooms(token, controller.signal)
+      if (controller.signal.aborted || requestIdRef.current !== requestId) return
+      setRooms(data)
+      setError('')
     } catch (err) {
+      if (controller.signal.aborted || requestIdRef.current !== requestId) return
       setError(err instanceof Error ? err.message : 'Something went wrong')
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted && requestIdRef.current === requestId) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null
+        }
+        setLoadedToken(token)
+        setLoading(false)
+      }
     }
-  }
+  }, [token])
 
   useEffect(() => {
-    fetchRooms()
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    const requestId = ++requestIdRef.current
+
+    async function loadRooms() {
+      try {
+        const data = await requestRooms(token, controller.signal)
+        if (controller.signal.aborted || requestIdRef.current !== requestId) return
+        setRooms(data)
+        setError('')
+      } catch (err) {
+        if (controller.signal.aborted || requestIdRef.current !== requestId) return
+        setError(err instanceof Error ? err.message : 'Something went wrong')
+      } finally {
+        if (!controller.signal.aborted && requestIdRef.current === requestId) {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null
+          }
+          setLoadedToken(token)
+          setLoading(false)
+        }
+      }
+    }
+
+    void loadRooms()
+
+    return () => {
+      controller.abort()
+      abortControllerRef.current?.abort()
+      abortControllerRef.current = null
+    }
   }, [token])
 
   function startEdit(room: Room) {
@@ -178,7 +235,7 @@ export default function RoomsPage() {
         </form>
 
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
-          {loading ? (
+          {isLoading ? (
             <p className="p-4 text-gray-500">Loading rooms...</p>
           ) : (
             <table className="w-full text-left">
