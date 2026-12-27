@@ -1,0 +1,140 @@
+# ITFSS Production-Safe Four-Service Compose Stack (SEC-DEPLOY-VAL-01 Phase 3B)
+#
+# Architecture:
+#   1. db     — PostgreSQL 17 (internal network only, named volume, NO host port)
+#   2. engine — Python FastAPI + OR-Tools CP-SAT over mandatory TLS (internal only, NO host port)
+#   3. api    — Laravel 13 PHP-FPM (internal only, verifies engine TLS via mounted CA)
+#   4. web    — Caddy 2 serving built React SPA + FastCGI proxy to api (publishes 80/443 only)
+#
+# Safety guarantees:
+# - Fail-closed `${VAR:?...}` validation on all required credentials, domain, and TLS paths.
+# - No automatic `php artisan migrate`, `php artisan db:seed`, or destructive DB commands.
+# - `itfss_internal` is `internal: true` so `db` and `engine` have no external routing.
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:?DB_DATABASE must be set explicitly (never reuse local source database)}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME must be set}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?non-placeholder DB_PASSWORD must be set}
+    volumes:
+      - itfss_pgdata:/var/lib/postgresql/data
+    networks:
+      - itfss_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  engine:
+    build:
+      context: .
+      dockerfile: docker/ai-engine/Dockerfile
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_DATABASE: ${DB_DATABASE:?DB_DATABASE must be set}
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME must be set}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      AI_ENGINE_AUTH_TOKEN: ${AI_ENGINE_AUTH_TOKEN:?AI_ENGINE_AUTH_TOKEN must be set}
+      AI_ENGINE_HOST: 0.0.0.0
+      AI_ENGINE_PORT: "8001"
+      AI_ENGINE_REQUIRE_TLS: "true"
+      AI_ENGINE_TLS_CERT_FILE: /run/secrets/engine.crt
+      AI_ENGINE_TLS_KEY_FILE: /run/secrets/engine.key
+      TLS_CA_CERT_FILE: /etc/ssl/certs/itfss-internal-ca.crt
+    volumes:
+      - ${ENGINE_TLS_CERT_PATH:?ENGINE_TLS_CERT_PATH must point to the engine server PEM certificate}:/run/secrets/engine.crt:ro
+      - ${ENGINE_TLS_KEY_PATH:?ENGINE_TLS_KEY_PATH must point to the engine server PEM private key}:/run/secrets/engine.key:ro
+      - ${TLS_CA_CERT_PATH:?TLS_CA_CERT_PATH must point to the internal CA PEM certificate}:/etc/ssl/certs/itfss-internal-ca.crt:ro
+    networks:
+      - itfss_internal
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_NAME: "IT Faculty Scheduling System"
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:?APP_KEY must be set}
+      APP_URL: https://${APP_DOMAIN:?APP_DOMAIN must be set}
+      FRONTEND_URL: https://${APP_DOMAIN:?APP_DOMAIN must be set}
+      SANCTUM_STATEFUL_DOMAINS: ${APP_DOMAIN:?APP_DOMAIN must be set}
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: warning
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_DATABASE: ${DB_DATABASE:?DB_DATABASE must be set}
+      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME must be set}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_SSLMODE: prefer
+      SESSION_DRIVER: database
+      SESSION_SECURE_COOKIE: "true"
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+      AI_ENGINE_URL: https://engine:8001
+      AI_ENGINE_AUTH_TOKEN: ${AI_ENGINE_AUTH_TOKEN:?AI_ENGINE_AUTH_TOKEN must be set}
+      AI_ENGINE_CA_BUNDLE: /etc/ssl/certs/itfss-internal-ca.crt
+      AI_ENGINE_TIMEOUT: ${AI_ENGINE_TIMEOUT:-30}
+      AI_ENGINE_BATCH_TIMEOUT: ${AI_ENGINE_BATCH_TIMEOUT:-300}
+      SCHEDULE_BATCH_MAX_SECTIONS: ${SCHEDULE_BATCH_MAX_SECTIONS:-25}
+      SCHEDULE_GENERATION_LOCK_TTL: ${SCHEDULE_GENERATION_LOCK_TTL:-180}
+      SCHEDULE_GENERATION_LOCK_WAIT: ${SCHEDULE_GENERATION_LOCK_WAIT:-30}
+      SCHEDULING_INPUT_LOCK_TTL: ${SCHEDULING_INPUT_LOCK_TTL:-30}
+      SCHEDULING_INPUT_LOCK_WAIT: ${SCHEDULING_INPUT_LOCK_WAIT:-10}
+      SCHEDULING_INPUT_LOCK_REQUIRE_SHARED_STORE: ${SCHEDULING_INPUT_LOCK_REQUIRE_SHARED_STORE:-true}
+    volumes:
+      - ${TLS_CA_CERT_PATH:?TLS_CA_CERT_PATH must point to the internal CA PEM certificate}:/etc/ssl/certs/itfss-internal-ca.crt:ro
+    networks:
+      - itfss_internal
+    depends_on:
+      db:
+        condition: service_healthy
+      engine:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN must be set}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - itfss_caddy_data:/data
+      - itfss_caddy_config:/config
+    networks:
+      - itfss_public
+      - itfss_internal
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  itfss_internal:
+    internal: true
+  itfss_public:
+    driver: bridge
+
+volumes:
+  itfss_pgdata:
+  itfss_caddy_data:
+  itfss_caddy_config:

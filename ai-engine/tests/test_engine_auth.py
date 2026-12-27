@@ -10,6 +10,8 @@ touches a real database or network endpoint.
 """
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import sys
@@ -17,6 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import psycopg2
 from fastapi import HTTPException
 
 API_DIR = Path(__file__).resolve().parent.parent / "api"
@@ -205,6 +208,67 @@ class TestGenerationEndpointsAuthEnforcement(unittest.TestCase):
                 health_resp = perform_asgi_request(engine.app, "/health", method="GET")
                 self.assertEqual(health_resp.status_code, 200)
                 self.assertEqual(health_resp.json(), {"status": "ok", "database": "connected"})
+
+
+class TestGenerateScheduleErrorSanitization(unittest.TestCase):
+    """Ensure 500 error responses and container logs never disclose secrets or raw tracebacks."""
+
+    def test_psycopg2_error_sanitizes_response_and_logs(self):
+        synthetic_marker = "placeholder-db-credential-marker"
+        synthetic_host = "db-internal.test.invalid"
+        err = psycopg2.OperationalError(
+            f"connection to server at {synthetic_host} failed for user svc_test ({synthetic_marker})"
+        )
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        with mock.patch.dict(os.environ, {"AI_ENGINE_AUTH_TOKEN": TEST_EXPECTED_TOKEN}):
+            with mock.patch.object(engine, "get_connection", side_effect=err):
+                with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                    resp = _asgi_post(
+                        "/generate-schedule/42",
+                        headers={"Authorization": f"Bearer {TEST_EXPECTED_TOKEN}"},
+                    )
+
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(resp.json(), {"detail": "Database error during schedule generation."})
+        combined = resp.text + stdout_buf.getvalue() + stderr_buf.getvalue()
+        self.assertNotIn(synthetic_marker, combined)
+        self.assertNotIn(synthetic_host, combined)
+        self.assertNotIn(TEST_EXPECTED_TOKEN, combined)
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertIn("OperationalError", stderr_buf.getvalue())
+        self.assertIn("section_id=42", stderr_buf.getvalue())
+
+    def test_unexpected_exception_sanitizes_response_and_omits_raw_traceback(self):
+        synthetic_marker = "placeholder-runtime-credential-marker"
+        err = RuntimeError(
+            f"solver fault with token={TEST_EXPECTED_TOKEN} and marker={synthetic_marker}"
+        )
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        with mock.patch.dict(os.environ, {"AI_ENGINE_AUTH_TOKEN": TEST_EXPECTED_TOKEN}):
+            with mock.patch.object(engine, "get_connection", side_effect=err):
+                with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                    resp = _asgi_post(
+                        "/generate-schedule/99",
+                        headers={"Authorization": f"Bearer {TEST_EXPECTED_TOKEN}"},
+                    )
+
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(
+            resp.json(),
+            {"detail": "Unexpected error during schedule generation: RuntimeError"},
+        )
+        combined = resp.text + stdout_buf.getvalue() + stderr_buf.getvalue()
+        self.assertNotIn(synthetic_marker, combined)
+        self.assertNotIn(TEST_EXPECTED_TOKEN, combined)
+        self.assertNotIn("Traceback (most recent call last)", combined)
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertIn("RuntimeError", stderr_buf.getvalue())
+        self.assertIn("app.py:", stderr_buf.getvalue())
+        self.assertIn("section_id=99", stderr_buf.getvalue())
 
 
 if __name__ == "__main__":
