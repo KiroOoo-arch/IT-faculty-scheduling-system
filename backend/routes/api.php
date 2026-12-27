@@ -12,6 +12,7 @@ use App\Http\Controllers\ScheduleApprovalController;
 use App\Http\Controllers\ScheduleSessionController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SettingController;
+use App\Http\Middleware\CoordinateSchedulingInputs;
 use Illuminate\Support\Facades\Route;
 
 // --- Public routes ---
@@ -35,7 +36,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // All routes below are admin-only (EnsureUserIsAdmin middleware).
     // Faculty are records, not users — no faculty accounts exist.
-    Route::middleware('admin')->group(function () {
+    Route::middleware(['admin', CoordinateSchedulingInputs::class])->group(function () {
         // Departments exist only to own major subjects; the list is read-only
         // vocabulary for the Subject and Section screens.
         Route::get('/departments', [DepartmentController::class, 'index']);
@@ -47,6 +48,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // Schedule generation + lifecycle (admin only).
         Route::post('/schedules/generate/{section}', [ScheduleController::class, 'generate']);
+        // Coordinated term-level batch: same term lock, one transaction or nothing.
+        Route::post('/schedules/generate-batch', [ScheduleController::class, 'generateBatch']);
         Route::get('/schedules', [ScheduleApprovalController::class, 'index']);
         Route::get('/schedules/{schedule}', [ScheduleApprovalController::class, 'show']);
         Route::patch('/schedules/{schedule}/approve', [ScheduleApprovalController::class, 'approve']);
