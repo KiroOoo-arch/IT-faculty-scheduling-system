@@ -5,6 +5,8 @@ type FacultyWorkload = {
   faculty_id: number
   name: string
   faculty_type: string
+  academic_year: string | null
+  semester_name: string | null
   assigned_hours: number
   max_teaching_load: number
   utilization_percent: number | null
@@ -366,9 +368,9 @@ export default function ReportsPage() {
                       tab: 'faculty' as Tab,
                       icon: '👨‍🏫',
                       label: 'Faculty Members',
-                      value: facultyWorkload.length,
+                      value: new Set(facultyWorkload.map((f) => f.faculty_id)).size,
                       valueClass: 'text-purple-600',
-                      detail: `${facultyWorkload.filter((f) => f.assigned_hours > 0).length} with active load`,
+                      detail: `${new Set(facultyWorkload.filter((f) => f.assigned_hours > 0).map((f) => f.faculty_id)).size} with active load`,
                       cta: 'View members and subjects',
                     },
                     {
@@ -410,7 +412,7 @@ export default function ReportsPage() {
             {activeTab === 'faculty' && (
               <div className="bg-white rounded-lg shadow-md p-6">
                 <h2 className="text-lg font-semibold text-gray-800 mb-4">Faculty Teaching Load</h2>
-                <p className="text-sm text-gray-500 mb-4">Assigned hours vs. maximum load per faculty (published schedules only)</p>
+                <p className="text-sm text-gray-500 mb-4">Assigned hours vs. maximum load per faculty and academic term (published schedules only)</p>
                 {/* A roster whose every figure is zero means nothing has been
                     published yet — say so instead of leaving the reader to
                     interpret sixteen "No load" badges. */}
@@ -425,6 +427,8 @@ export default function ReportsPage() {
                       <tr className="bg-gray-800 text-white">
                         <th className="p-3 text-left">Name</th>
                         <th className="p-3 text-left">Type</th>
+                        <th className="p-3 text-left">Academic Year</th>
+                        <th className="p-3 text-left">Semester</th>
                         <th className="p-3 text-left">Subjects</th>
                         <th className="p-3 text-center">Assigned Hours</th>
                         <th className="p-3 text-center">Max Load</th>
@@ -437,10 +441,13 @@ export default function ReportsPage() {
                       {facultyWorkload.map((f) => {
                         const pct = f.utilization_percent ?? 0
                         const barColor = pct > 90 ? 'bg-red-500' : pct > 70 ? 'bg-yellow-500' : 'bg-green-500'
+                        const rowKey = `${f.faculty_id}-${f.academic_year ?? 'none'}-${f.semester_name ?? 'none'}`
                         return (
-                          <tr key={f.faculty_id} className="border-t border-gray-200 hover:bg-gray-50">
+                          <tr key={rowKey} className="border-t border-gray-200 hover:bg-gray-50">
                             <td className="p-3 font-medium">{f.name}</td>
-                            <td className="p-3 capitalize">{f.faculty_type}</td>
+                            <td className="p-3 capitalize">{f.faculty_type.replace('_', ' ')}</td>
+                            <td className="p-3 whitespace-nowrap">{f.academic_year ?? '—'}</td>
+                            <td className="p-3 whitespace-nowrap">{f.semester_name ?? '—'}</td>
                             <td className="p-3">{f.subjects?.join(', ') || '—'}</td>
                             <td className="p-3 text-center font-semibold">{f.assigned_hours}h</td>
                             <td className="p-3 text-center">{f.max_teaching_load}h</td>
@@ -450,7 +457,7 @@ export default function ReportsPage() {
                                 pct > 70 ? 'bg-yellow-100 text-yellow-700' :
                                 'bg-green-100 text-green-700'
                               }`}>
-                                {f.assigned_hours === 0 ? 'No load' : `${pct}%`}
+                                {f.assigned_hours === 0 ? 'No load' : f.utilization_percent === null ? 'N/A' : `${pct}%`}
                               </span>
                             </td>
                             <td className="p-3">
@@ -476,7 +483,7 @@ export default function ReportsPage() {
                         )
                       })}
                       {facultyWorkload.length === 0 && (
-                        <tr><td colSpan={8} className="p-4 text-center text-gray-400">No faculty data</td></tr>
+                        <tr><td colSpan={10} className="p-4 text-center text-gray-400">No faculty data</td></tr>
                       )}
                     </tbody>
                   </table>
