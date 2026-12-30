@@ -31,6 +31,86 @@ Laravel is the sole database writer; the AI Engine reads constraints from Postgr
 
 ---
 
+## Getting the Track A Professor Demo from GitHub
+
+**Use the dedicated demo branch. Do not clone or pull this demo into an existing working directory that contains unrelated or uncommitted project work.** The protected canonical working directory should remain separate.
+
+- Repository: [IT Faculty Scheduling System](https://github.com/KiroOoo-arch/IT-faculty-scheduling-system)
+- Demo branch: `demo/bit-elec-track-a-instructor-release`
+- Initial three-commit demo release baseline: `a5cab981d2002d1c3ae9e3d920a1184fa63e0773`
+- Branch updates may add later documentation or maintenance commits; use the branch tip returned by GitHub rather than assuming the baseline remains the latest commit.
+
+### Option A — First-time setup on a laptop (recommended)
+
+Open PowerShell and choose a new destination directory that does not already exist. The example below uses `C:\ITFSS\Track-A-Demo`.
+
+```powershell
+$repoUrl = "https://github.com/KiroOoo-arch/IT-faculty-scheduling-system.git"
+$branch = "demo/bit-elec-track-a-instructor-release"
+$target = "C:\ITFSS\Track-A-Demo"
+
+if (Test-Path $target) {
+    throw "The destination already exists. Choose a new, empty directory; do not overwrite an existing project."
+}
+
+git clone --branch $branch --single-branch $repoUrl $target
+if ($LASTEXITCODE -ne 0) {
+    throw "Clone failed. Stop and inspect the Git error."
+}
+
+Set-Location $target
+git branch --show-current
+git status --short
+git log -1 --oneline
+git rev-parse HEAD
+```
+
+Confirm the branch is `demo/bit-elec-track-a-instructor-release` and the new clone has no uncommitted changes before continuing. The first clone downloads the source-code branch only; it does not copy PostgreSQL data, database users, passwords, or previously generated schedules.
+
+### Option B — Update an existing clean Track A clone
+
+Use this only inside a dedicated Track A clone. First check its working tree:
+
+```powershell
+git status --short
+```
+
+If this prints any changes, **stop**. Preserve and review those changes before updating; do not use reset, clean, stash, or discard commands as a shortcut.
+
+When the working tree is clean:
+
+```powershell
+git fetch origin
+git switch demo/bit-elec-track-a-instructor-release
+git pull --ff-only origin demo/bit-elec-track-a-instructor-release
+
+git branch --show-current
+git status --short
+git log -1 --oneline
+git rev-parse HEAD
+```
+
+If the local branch does not exist yet, fetch first and create a tracking branch:
+
+```powershell
+git fetch origin
+git switch --track -c demo/bit-elec-track-a-instructor-release origin/demo/bit-elec-track-a-instructor-release
+```
+
+Then use Option B for subsequent updates. The `--ff-only` option prevents Git from creating an unplanned merge commit.
+
+### Important Git and data-safety rules
+
+1. **Do not pull this branch into the protected canonical working directory** at `C:\Users\casia\IT-faculty-scheduling-system`. That directory has its own existing work and must remain separate.
+2. Do not merge this demo branch into `main` as part of laptop setup. The demo branch is the intended checkout target.
+3. Do not use `git reset --hard`, `git clean`, force-push, or destructive restore commands to resolve a checkout or pull problem. Stop and investigate instead.
+4. Git transfers source code and Git history only. It does **not** transfer the demo database, saved schedules, administrator account, passwords, API tokens, or other secrets.
+5. To configure a fresh laptop, follow the Windows prerequisites, dedicated PostgreSQL database provisioning, local secret setup, migrations, demo seeding, administrator bootstrap, and three-service startup instructions in the [Quick Start](#quick-start-windows--fresh-dedicated-demo-database) and [demo runbook](defense/04-DEMO-RUNBOOK.md).
+6. Never commit `.env` files, credentials, database dumps, or private keys.
+7. If Git reports a branch, authentication, or working-tree error, stop and resolve that specific issue before retrying. Do not switch to `main` as a workaround.
+
+---
+
 ## BIT + ELEC 24-Section Synthetic Demo Dataset
 
 The explicit demo seeder (`BitElecDemoPlaceholderSeeder`) seeds:
