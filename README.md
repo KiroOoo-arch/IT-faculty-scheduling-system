@@ -1,132 +1,197 @@
-# IT-faculty-scheduling-system
-# AI-Assisted Student-Centered Constraint-Based Faculty, Classroom, and Laboratory Scheduling System
+# IT Faculty Scheduling System (ITFSS) — Track A BIT/ELEC Instructor Demo Release
 
-## Project Overview
+**AI-Assisted Student-Centered Constraint-Based Faculty, Classroom, and Laboratory Scheduling System**  
+*Lapu-Lapu City College — IT Department Capstone Project*
 
-This project is an AI-assisted scheduling system designed to automate faculty, classroom, and laboratory scheduling for the IT Department.
+ITFSS automates faculty, classroom, and laboratory scheduling using Google OR-Tools CP-SAT (`ortools==9.15.6755`), subject classification and department ownership enforcement, five conflict-protection layers, and a controlled approval/publication workflow (`draft → approved → published → unpublish → draft`).
 
-The system uses constraint-based scheduling techniques to generate optimized schedules while considering faculty availability, room limitations, laboratory requirements, teaching loads, and scheduling conflicts.
-
----
-
-# Objectives
-
-- Automate faculty scheduling processes.
-- Reduce manual scheduling errors.
-- Detect scheduling conflicts.
-- Optimize classroom and laboratory utilization.
-- Provide an AI-assisted schedule generation system.
+> **Scope Notice (Track A Release):** This branch (`demo/bit-elec-track-a-instructor-release`) is scoped specifically to the **24-section BIT + BindTech Electronics (`ELEC`) instructor demonstration** on top of `main`. Multi-factor authentication (MFA), Fairness Scorecard reporting, and production deployment provisioning are outside this Track A release.
 
 ---
 
-# Technology Stack
+## Architecture & Ports
 
-## Frontend
+| Service | Directory | Local URL / Port | Responsibility |
+|---|---|---|---|
+| **Web UI** | `frontend/` | `http://127.0.0.1:5173` | React 19 + TypeScript + Vite SPA (proxies `/api` and `/sanctum` to `:8000`) |
+| **API** | `backend/` | `http://127.0.0.1:8000` | Laravel 13 + Sanctum Bearer auth, master-data CRUD, validation, approval/publish, DB persistence |
+| **AI Engine** | `ai-engine/` | `http://127.0.0.1:8001` | Python FastAPI + OR-Tools CP-SAT solver (read-only against PostgreSQL; never writes schedules) |
+| **Database** | PostgreSQL `17.10` | `127.0.0.1:5432` | Dedicated demo PostgreSQL database with a least-privilege non-superuser runtime role |
 
-- React
-- TypeScript
-- Tailwind CSS
-
-## Backend
-
-- Laravel
-- REST API
-
-## Database
-
-- PostgreSQL
-
-## AI Engine
-
-- Python
-- FastAPI
-- Google OR-Tools
-
-## Development Tools
-
-- Visual Studio Code
-- Git
-- GitHub
+Laravel is the sole database writer; the AI Engine reads constraints from PostgreSQL and returns candidate schedules to Laravel for atomic persistence.
 
 ---
 
-# System Users
+## Important Database & Git Separation Rules
 
-## Administrator
-
-Responsibilities:
-
-- Manage system users.
-- Manage faculty records.
-- Manage rooms and laboratories.
-- Generate schedules.
-
-## Department Head
-
-Responsibilities:
-
-- Review generated schedules.
-- Approve schedules.
-- Monitor conflicts.
-
-## Faculty
-
-Responsibilities:
-
-- Submit availability.
-- View assigned schedules.
+1. **Git transfers source code only — never database contents.** Cloning or pulling this repository gives you migrations, seeders, tests, and code. It does **not** transfer PostgreSQL rows, user accounts, passwords, or pre-generated schedules. A fresh laptop starts with **0 saved schedules** until both semester batches are generated locally.
+2. **Always create a fresh, dedicated PostgreSQL database for Track A.** Never reuse a development database, a forbidden test database, or the previously verified MFA-enabled reference database (`itfss_demo_20261228`).
+3. **Fail-closed database safety (no silent fallbacks).** Both Laravel (`ITFSS_DEMO_MODE=true`) and the AI Engine (`ai-engine/api/app.py`) require explicit `DB_DATABASE` and `DB_USERNAME`, refuse default/forbidden database names and superuser roles (`postgres`/`root`), reject `DB_URL`/`DATABASE_URL` overrides in demo mode, and verify live `current_database()`, `current_user`, and non-superuser status.
+4. **Never commit credentials or database dumps.** Supply secrets (`DB_PASSWORD`, `AI_ENGINE_AUTH_TOKEN`, `ADMIN_INITIAL_PASSWORD`, `APP_KEY`) only through untracked local environment files or protected process environment variables.
 
 ---
 
-# Main Features
+## BIT + ELEC 24-Section Synthetic Demo Dataset
 
-- User Authentication
-- Faculty Management
-- Subject Management
-- Room Management
-- Laboratory Management
-- Faculty Availability Management
-- Curriculum Management
-- AI Schedule Generation
-- Conflict Detection
-- Schedule Reports
+The explicit demo seeder (`BitElecDemoPlaceholderSeeder`) seeds:
+
+- **2 Departments:** `BIT` (`Industrial Technology`) and `ELEC` (`BindTech Electronics`)
+- **24 Sections (`2026-2027`, Mon–Fri `07:00–19:00`):**
+  - `BIT`: `BIT-1A..1D` (`1st Semester`), `BIT-2A..2D` (`2nd Semester`), `BIT-3A..3D` (`1st Semester`) — 12 sections
+  - `ELEC`: `ELEC-1AE..1DE` (`1st Semester`), `ELEC-2AE..2DE` (`2nd Semester`), `ELEC-3AE..3DE` (`1st Semester`) — 12 sections
+- **29 Subjects:** 19 reviewed BIT/shared subjects + **10 clearly labeled synthetic ELEC major placeholders (`DEM-E1-01` through `DEM-E3-04`, titled `DEMO ... (Placeholder)`)** — synthetic demo data only, not official institutional curriculum
+- **23 Active Faculty** (`14` baseline + `9` `DEMO ...`), **13 Available Rooms** (`6` baseline + `7` `DEMO-*`), **148 `section_subjects`**, **56 `faculty_subjects`**
+
+See [`backend/database/seeders/BIT_ELEC_DEMO_PLACEHOLDER_README.md`](backend/database/seeders/BIT_ELEC_DEMO_PLACEHOLDER_README.md) for the full dataset specification and [`defense/04-DEMO-RUNBOOK.md`](defense/04-DEMO-RUNBOOK.md) for the complete Windows instructor demonstration runbook.
 
 ---
 
-# Project Structure
+## Quick Start (Windows — Fresh Dedicated Demo Database)
 
-```
-backend/          Laravel API
-frontend/         React Application
-ai-engine/        Python Scheduling Engine
-documentation/    System Documents
-database/         Database Files
-diagrams/         System Diagrams
-prototype/        UI Designs
+**Prerequisites:** PostgreSQL `17.10`, PHP `8.3+` (tested on `8.5.8`) + Composer, Python `3.11+` (tested on `3.14.6`), Node.js + npm.
+
+### 1. Create a Fresh Dedicated PostgreSQL Database & Least-Privilege Runtime Role
+
+Connect as a PostgreSQL administrator only to provision the fresh database and non-superuser role (choose a strong interactive password — never commit it):
+
+```sql
+CREATE ROLE itfss_track_a_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '<strong-unique-password>';
+CREATE DATABASE itfss_track_a_demo OWNER itfss_track_a_runtime;
 ```
 
+### 2. Install Dependencies & Prepare Secret-Free Templates
+
+```powershell
+# Backend
+cd backend
+composer install
+Copy-Item .env.example .env    # set APP_KEY via key:generate; set DB_* and AI_ENGINE_* locally (never commit .env)
+php artisan key:generate
+php artisan config:clear
+
+# AI Engine
+cd ..\ai-engine
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Frontend
+cd ..\frontend
+npm install
+Copy-Item .env.example .env    # keeps VITE_API_BASE_URL=/api for Vite's loopback proxy
+```
+
+### 3. Migrate, Seed BIT/ELEC Data, and Bootstrap the Demo Administrator
+
+Run with process-scoped environment variables pointing explicitly to your fresh database (`DB_URL=""`, `DATABASE_URL=""`, never running legacy `DatabaseSeeder` or `DemoDataSeeder`):
+
+```powershell
+cd backend
+$env:DB_CONNECTION = "pgsql"
+$env:DB_HOST = "127.0.0.1"
+$env:DB_PORT = "5432"
+$env:DB_DATABASE = "itfss_track_a_demo"
+$env:DB_USERNAME = "itfss_track_a_runtime"
+$env:DB_PASSWORD = "<interactive-runtime-password>"
+$env:DB_URL = ""
+$env:DATABASE_URL = ""
+$env:ITFSS_DEMO_MODE = "true"
+$env:ITFSS_DEMO_EXPECTED_DB = "itfss_track_a_demo"
+$env:ITFSS_DEMO_EXPECTED_USER = "itfss_track_a_runtime"
+
+php artisan migrate
+php artisan db:seed --class=BitElecDemoPlaceholderSeeder
+php artisan departments:preflight
+php artisan demo:bootstrap-admin --expected-db=itfss_track_a_demo --expected-user=itfss_track_a_runtime
+```
+
+`demo:bootstrap-admin` prompts interactively (hidden input + confirmation) for a `>= 12`-character non-default administrator password, creates **only** the admin user, and refuses to overwrite existing accounts or run against forbidden databases.
+
+### 4. Start the Three Services (3 Separate Terminals)
+
+Use the same freshly generated 64-character `AI_ENGINE_AUTH_TOKEN` in Terminal 1 and Terminal 2 (never commit it):
+
+```powershell
+# Terminal 1 — FastAPI AI Engine (127.0.0.1:8001)
+cd ai-engine
+$env:DB_HOST = "127.0.0.1"
+$env:DB_PORT = "5432"
+$env:DB_DATABASE = "itfss_track_a_demo"
+$env:DB_USERNAME = "itfss_track_a_runtime"
+$env:DB_PASSWORD = "<interactive-runtime-password>"
+$env:DB_URL = ""
+$env:DATABASE_URL = ""
+$env:ITFSS_DEMO_MODE = "true"
+$env:AI_ENGINE_EXPECTED_DB = "itfss_track_a_demo"
+$env:AI_ENGINE_EXPECTED_USER = "itfss_track_a_runtime"
+$env:AI_ENGINE_AUTH_TOKEN = "<shared-64-char-secret>"
+.\.venv\Scripts\python.exe -m uvicorn api.app:app --host 127.0.0.1 --port 8001
+```
+
+```powershell
+# Terminal 2 — Laravel API (127.0.0.1:8000)
+# IMPORTANT on Windows: launch php.exe directly with -d max_execution_time=360.
+# Do NOT use `php artisan serve` for batch generation on Windows, because its child
+# server enforces PHP's default 30-second max_execution_time while 16-section
+# Batch 1 takes ~4 minutes.
+cd backend
+$env:DB_CONNECTION = "pgsql"
+$env:DB_HOST = "127.0.0.1"
+$env:DB_PORT = "5432"
+$env:DB_DATABASE = "itfss_track_a_demo"
+$env:DB_USERNAME = "itfss_track_a_runtime"
+$env:DB_PASSWORD = "<interactive-runtime-password>"
+$env:DB_URL = ""
+$env:DATABASE_URL = ""
+$env:ITFSS_DEMO_MODE = "true"
+$env:ITFSS_DEMO_EXPECTED_DB = "itfss_track_a_demo"
+$env:ITFSS_DEMO_EXPECTED_USER = "itfss_track_a_runtime"
+$env:AI_ENGINE_URL = "http://127.0.0.1:8001"
+$env:AI_ENGINE_AUTH_TOKEN = "<shared-64-char-secret>"
+$env:FRONTEND_URL = "http://127.0.0.1:5173"
+php.exe -d max_execution_time=360 -S 127.0.0.1:8000 -t public vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php
+```
+
+```powershell
+# Terminal 3 — Frontend SPA (http://127.0.0.1:5173)
+cd frontend
+npm run dev
+```
+
+Open **`http://127.0.0.1:5173`** in your browser. Follow [`defense/04-DEMO-RUNBOOK.md`](defense/04-DEMO-RUNBOOK.md) for batch generation (`1st Semester` 16 sections + `2nd Semester` 8 sections), timetable review, honest solver-status & Generation Logs disclosures, and clean shutdown.
+
 ---
 
-# Development Status
+## Known Limitations (Disclose Transparently During Demonstration)
 
-Current Phase:
-
-Planning and System Design
-
----
-
-# Team Members
-
-| Name | Role |
-|------|------|
-| | Lead Programmer |
-| | Backend Developer |
-| | Frontend Developer |
-| | Documentation |
-| | QA Tester |
+- **Solver status (`OPTIMAL` vs `FEASIBLE`):** Term-level batch generation (`POST /api/schedules/generate-batch`) normalizes complete CP-SAT outcomes to `"generated"` and does not persist per-section raw CP-SAT statuses in `schedules`. Therefore, batch-generated schedules are proven **complete and hard-constraint conflict-free**, not mathematically proven `OPTIMAL`.
+- **Generation Logs tab:** Batch generation persists `schedules` and `schedule_sessions` atomically without inserting `schedule_generation_logs` rows, so **Reports → Generation Logs** displays `0` rows for batch-generated timetables.
+- **Exact slot reproducibility across machines:** Because CP-SAT runs multi-threaded search under a 15-second per-section time budget, a fresh laptop generating both batches produces valid, complete, conflict-free timetables whose exact day/time placements may differ from another machine's run.
+- **Batch generation UI:** The React dashboard triggers single-section generation; 24-section term batch generation is invoked via the authenticated `POST /api/schedules/generate-batch` endpoint.
 
 ---
 
-# License
+## Isolated Offline Test Commands (Requires Explicit Authorization Before Running)
 
-This project is developed as a capstone project for academic purposes.
+- **Backend Track A isolated SQLite suite (never contacts PostgreSQL):**
+  ```powershell
+  cd backend
+  php -d extension=pdo_sqlite vendor\bin\phpunit -c phpunit.demo-sqlite.xml --do-not-cache-result
+  ```
+- **AI Engine in-memory unit & 24-section oracle suite:**
+  ```powershell
+  cd ai-engine
+  $env:PYTHONDONTWRITEBYTECODE = "1"
+  .\.venv\Scripts\python.exe -m unittest discover -s tests -t tests
+  ```
+- **Frontend lint & build:**
+  ```powershell
+  cd frontend
+  npm run lint
+  npm run build
+  ```
+
+---
+
+## License
+
+Developed as an academic capstone project (Lapu-Lapu City College — IT Department).

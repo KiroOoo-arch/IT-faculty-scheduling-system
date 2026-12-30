@@ -12,6 +12,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Prepend the fail-closed Track A demo DB guard globally so when
+        // ITFSS_DEMO_MODE=true it executes before routing, sessions,
+        // auth:sanctum, admin middleware, or any controller can touch the DB.
+        $middleware->prepend(\App\Http\Middleware\EnforceDemoDatabaseTarget::class);
+
         $middleware->alias([
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
         ]);

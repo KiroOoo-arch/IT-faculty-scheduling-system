@@ -19,25 +19,43 @@ exports/      generated exports
 seed_rooms.py helper for seeding rooms
 ```
 
-## Install and run
+## Install and run (Track A Fail-Closed Local Demo)
 
-```bash
+```powershell
 python -m venv .venv
-# Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-python -m uvicorn api.app:app --host 127.0.0.1 --port 8001
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Required fail-closed environment variables (no silent default DB or superuser fallback):
+$env:DB_HOST = "127.0.0.1"
+$env:DB_PORT = "5432"
+$env:DB_DATABASE = "<fresh_demo_db>"
+$env:DB_USERNAME = "<dedicated_runtime_role>"
+$env:DB_PASSWORD = "<interactive_runtime_password>"
+$env:DB_URL = ""
+$env:DATABASE_URL = ""
+$env:ITFSS_DEMO_MODE = "true"
+$env:AI_ENGINE_EXPECTED_DB = "<fresh_demo_db>"
+$env:AI_ENGINE_EXPECTED_USER = "<dedicated_runtime_role>"
+$env:AI_ENGINE_AUTH_TOKEN = "<shared_64_char_bearer_token>"
+
+.\.venv\Scripts\python.exe -m uvicorn api.app:app --host 127.0.0.1 --port 8001
 ```
 
-Database credentials come from `ai-engine/.env` (`DB_HOST`, `DB_PORT`, `DB_DATABASE`,
-`DB_USERNAME`, `DB_PASSWORD`) — the same database the Laravel backend uses, configured separately.
+Database settings come from explicit process environment variables (or untracked `ai-engine/.env`,
+without overriding process env vars). `api/app.py` fails closed if `DB_DATABASE` or `DB_USERNAME`
+is unset/blank, if a forbidden/default database or superuser role is supplied, if
+`AI_ENGINE_EXPECTED_DB`/`AI_ENGINE_EXPECTED_USER` are missing or mismatched in demo mode, if
+`DB_URL`/`DATABASE_URL` overrides are non-empty in demo mode, or if live `current_database()`,
+`current_user`, or `rolsuper` verification fails.
 
 ## API
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health` | Liveness — is the process up, and can it open a database connection at all |
-| `GET` | `/ready` | Readiness — is the classification schema applied and reviewed, so generation can be served |
-| `POST` | `/generate-schedule/{section_id}` | Solve a section's timetable |
+| `GET` | `/health` | Liveness — verifies sanitized database connectivity + live identity guard |
+| `GET` | `/ready` | Readiness — verifies department schema is applied and ownership is seeded |
+| `POST` | `/generate-schedule/{section_id}` | Solve one section's timetable (requires `Authorization: Bearer <AI_ENGINE_AUTH_TOKEN>`) |
+| `POST` | `/generate-schedule-batch` | Solve all unscheduled sections for an academic term (requires Bearer token) |
 
 ### Errors
 

@@ -17,6 +17,14 @@ public_html/hot
 
 storage/*.key
 .env
+.env.*
+!.env.deploy.example
+!backend/.env.example
+!ai-engine/.env.example
+!frontend/.env.example
+backend/.env
+ai-engine/.env
+frontend/.env
 Homestead.yaml
 Homestead.json
 /.vagrant
@@ -28,3 +36,26 @@ Homestead.json
 .env.production
 .phpactor.json
 auth.json
+
+# Track A hygiene & secret/artifact exclusions
+graphify-out/
+.graphifyignore
+recovery-scheduling-*/
+audit-*/
+p0-*/
+p1-*/
+SEC-SCHED-*/
+SEC-SCHED-*.md
+SEC-SCHED-*.txt
+SEC-URGENT-*.md
+*.bak
+*.dump
+*.pgdump
+*.log
+*.key
+*.pem
+/inventory.sql
+/schema.sql
+/git-recovery-fsck.txt
+/fix_batch.py
+/new_section.b64

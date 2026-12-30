@@ -143,6 +143,11 @@ class SectionController extends Controller
             // for every session's day, so an empty list or a value outside
             // 1–7 (Sunday) produces a section that either cannot be scheduled
             // at all or is scheduled on a day no screen can render.
+            'preferred_days' => 'required|array|min:1',
+            'preferred_days.*' => 'integer|between:1,7|distinct',
+            'preferred_start_time' => 'required|date_format:H:i',
+            'preferred_end_time' => 'required|date_format:H:i|after:preferred_start_time',
+            'student_count' => 'sometimes|integer|min:1|max:1000',
             //
             // If department_id is not supplied, it is auto-computed from the
             // section name prefix: BIT-* → BIT department, ELEC-* → ELEC department.
@@ -152,14 +157,35 @@ class SectionController extends Controller
             'subject_ids.*' => 'distinct|exists:subjects,id',
         ]);
 
-        // Auto-compute department from name prefix if not explicitly provided
+        // Auto-compute department from name prefix by unique department code
+        // (never hardcoded numeric primary keys), failing closed if missing/ambiguous.
         $computedDepartmentId = null;
         if (!array_key_exists('department_id', $validated)) {
             $nameLower = strtolower($validated['name']);
+            $prefixCode = null;
             if (str_starts_with($nameLower, 'bit-')) {
-                $computedDepartmentId = 1; // BIT
+                $prefixCode = 'BIT';
             } elseif (str_starts_with($nameLower, 'elec-')) {
-                $computedDepartmentId = 2; // ELEC
+                $prefixCode = 'ELEC';
+            }
+
+            if ($prefixCode !== null) {
+                $matchedDepartmentIds = Department::where('code', $prefixCode)
+                    ->pluck('id')
+                    ->all();
+
+                if (count($matchedDepartmentIds) !== 1) {
+                    $detail = count($matchedDepartmentIds) === 0
+                        ? "Department code '{$prefixCode}' does not exist."
+                        : "Department code '{$prefixCode}' is ambiguous.";
+
+                    return response()->json([
+                        'message' => "Cannot infer department for section '{$validated['name']}': {$detail}",
+                        'errors' => ['department_id' => [$detail]],
+                    ], 422);
+                }
+
+                $computedDepartmentId = (int) $matchedDepartmentIds[0];
             }
         }
 

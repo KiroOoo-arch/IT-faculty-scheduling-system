@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "solver"))
@@ -24,22 +25,210 @@ try:
 except ImportError:
     from batch_generation import run_batch_generation
 
-# Load .env from the ai-engine root, regardless of CWD
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+# Load .env from the ai-engine root without overriding explicit process env vars
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 app = FastAPI(title="Faculty Scheduling AI Engine")
 
-DB_CONFIG = {
-    "host": os.getenv("DB_HOST", "127.0.0.1"),
-    "port": os.getenv("DB_PORT", "5432"),
-    "dbname": os.getenv("DB_DATABASE", "scheduling_system"),
-    "user": os.getenv("DB_USERNAME", "postgres"),
-    "password": os.getenv("DB_PASSWORD", ""),
-}
+# Databases that Track A fail-closed resolution unconditionally refuses.
+FORBIDDEN_DATABASES = frozenset({
+    "scheduling_system",
+    "scheduling_system_test_disposable_20261019",
+    "scheduling_system_test_disposable_20261017",
+    "scheduling_system_test_disposable_20261018",
+    "it_faculty_sched_integ05_test",
+    "its_migration_rehearsal_20261014",
+    "itfss_demo_20261228",
+    "laravel",
+    "postgres",
+    "template0",
+    "template1",
+})
+
+# Administrative/superuser role names refused as runtime database accounts.
+FORBIDDEN_ROLES = frozenset({
+    "postgres",
+    "root",
+    "supabase_admin",
+    "rdsadmin",
+})
+
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+LIVE_IDENTITY_SQL = (
+    "SELECT current_database() AS db, current_user AS usr, "
+    "(SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS is_superuser"
+)
+
+
+class DatabaseConfigError(RuntimeError):
+    """Raised when AI engine DB configuration or live identity verification fails closed."""
+
+
+def _is_demo_mode(env: Mapping[str, str]) -> bool:
+    raw = (env.get("ITFSS_DEMO_MODE") or "").strip().lower()
+    if raw == "":
+        return False
+    if raw in _TRUE_VALUES:
+        return True
+    if raw in _FALSE_VALUES:
+        return False
+    raise DatabaseConfigError("ITFSS_DEMO_MODE must be a valid boolean value.")
+
+
+def resolve_db_config(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """
+    Resolve and validate PostgreSQL connection parameters fail-closed.
+
+    Never falls back to `scheduling_system` or `postgres`. Refuses forbidden,
+    default, or inconsistent database/role configuration before opening any
+    socket, and enforces explicit `AI_ENGINE_EXPECTED_DB` /
+    `AI_ENGINE_EXPECTED_USER` and empty `DB_URL`/`DATABASE_URL` in demo mode.
+    """
+    source = os.environ if env is None else env
+    demo_mode = _is_demo_mode(source)
+
+    db_url = (source.get("DB_URL") or "").strip()
+    database_url = (source.get("DATABASE_URL") or "").strip()
+    if demo_mode and (db_url or database_url):
+        raise DatabaseConfigError(
+            "DB_URL and DATABASE_URL overrides must be unset or empty in Track A demo mode."
+        )
+
+    host = (source.get("DB_HOST") or "127.0.0.1").strip()
+    port = (source.get("DB_PORT") or "5432").strip()
+    dbname = (source.get("DB_DATABASE") or "").strip()
+    user = (source.get("DB_USERNAME") or "").strip()
+    password = source.get("DB_PASSWORD") or ""
+
+    if not host:
+        raise DatabaseConfigError("DB_HOST must not be empty.")
+    try:
+        port_num = int(port)
+    except ValueError as exc:
+        raise DatabaseConfigError("DB_PORT must be a valid TCP port integer.") from exc
+    if not (1 <= port_num <= 65535):
+        raise DatabaseConfigError("DB_PORT must be between 1 and 65535.")
+
+    if not dbname:
+        raise DatabaseConfigError(
+            "DB_DATABASE must be explicitly configured; silent default fallback is disabled."
+        )
+    if dbname.lower() in FORBIDDEN_DATABASES:
+        raise DatabaseConfigError(
+            "Configured DB_DATABASE targets a forbidden or reserved database and is refused."
+        )
+
+    if not user:
+        raise DatabaseConfigError(
+            "DB_USERNAME must be explicitly configured; silent superuser fallback is disabled."
+        )
+    if user.lower() in FORBIDDEN_ROLES:
+        raise DatabaseConfigError(
+            "Configured DB_USERNAME uses a disallowed administrative/superuser role name."
+        )
+
+    expected_db = (source.get("AI_ENGINE_EXPECTED_DB") or "").strip()
+    expected_user = (source.get("AI_ENGINE_EXPECTED_USER") or "").strip()
+
+    if demo_mode:
+        if not expected_db or not expected_user:
+            raise DatabaseConfigError(
+                "AI_ENGINE_EXPECTED_DB and AI_ENGINE_EXPECTED_USER are required in Track A demo mode."
+            )
+
+    if expected_db:
+        if expected_db.lower() in FORBIDDEN_DATABASES:
+            raise DatabaseConfigError(
+                "AI_ENGINE_EXPECTED_DB targets a forbidden or reserved database."
+            )
+        if dbname != expected_db:
+            raise DatabaseConfigError(
+                "Configured DB_DATABASE does not match AI_ENGINE_EXPECTED_DB."
+            )
+
+    if expected_user:
+        if expected_user.lower() in FORBIDDEN_ROLES:
+            raise DatabaseConfigError(
+                "AI_ENGINE_EXPECTED_USER uses a disallowed administrative/superuser role name."
+            )
+        if user != expected_user:
+            raise DatabaseConfigError(
+                "Configured DB_USERNAME does not match AI_ENGINE_EXPECTED_USER."
+            )
+
+    return {
+        "host": host,
+        "port": str(port_num),
+        "dbname": dbname,
+        "user": user,
+        "password": password,
+    }
+
+
+def _normalize_pg_bool(value) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("t", "true", "1", "yes", "on"):
+            return True
+        if lowered in ("f", "false", "0", "no", "off"):
+            return False
+    return None
+
+
+def verify_live_connection_identity(conn, expected_db: str, expected_user: str) -> None:
+    """
+    Verify live PostgreSQL `current_database()`, `current_user`, and
+    non-superuser status immediately after connecting.
+    """
+    cur = conn.cursor()
+    try:
+        cur.execute(LIVE_IDENTITY_SQL)
+        row = cur.fetchone()
+    finally:
+        cur.close()
+
+    if not row:
+        raise DatabaseConfigError("Live PostgreSQL identity verification returned no result.")
+
+    live_db = (row.get("db") if isinstance(row, Mapping) else row[0]) or ""
+    live_user = (row.get("usr") if isinstance(row, Mapping) else row[1]) or ""
+    raw_super = row.get("is_superuser") if isinstance(row, Mapping) else row[2]
+    is_superuser = _normalize_pg_bool(raw_super)
+
+    if str(live_db).strip() != expected_db or str(live_db).strip().lower() in FORBIDDEN_DATABASES:
+        raise DatabaseConfigError(
+            "Live PostgreSQL current_database() failed target verification."
+        )
+
+    if str(live_user).strip() != expected_user or str(live_user).strip().lower() in FORBIDDEN_ROLES:
+        raise DatabaseConfigError(
+            "Live PostgreSQL current_user failed runtime-role verification."
+        )
+
+    if is_superuser is not False:
+        raise DatabaseConfigError(
+            "Live PostgreSQL runtime role must be a verified non-superuser role."
+        )
 
 
 def get_connection():
-    return psycopg2.connect(**DB_CONFIG, cursor_factory=psycopg2.extras.RealDictCursor)
+    cfg = resolve_db_config()
+    conn = psycopg2.connect(**cfg, cursor_factory=psycopg2.extras.RealDictCursor)
+    try:
+        verify_live_connection_identity(conn, cfg["dbname"], cfg["user"])
+    except Exception:
+        try:
+            conn.close()
+        finally:
+            pass
+        raise
+    return conn
 
 
 def parse_minutes(time_value):
@@ -609,6 +798,11 @@ def generate_schedule_for_section(section_id: int):
         )
         return result
 
+    except DatabaseConfigError:
+        raise HTTPException(
+            status_code=503,
+            detail="AI engine database configuration failed safety verification.",
+        )
     except psycopg2.Error as e:
         sys.stderr.write(
             f"DATABASE ERROR in generate_schedule_for_section(section_id={section_id}): {type(e).__name__}\n"
@@ -661,6 +855,11 @@ def generate_schedule_batch(payload: BatchScheduleRequest):
             parse_preferred_days_fn=parse_preferred_days,
             read_lunch_settings_fn=read_lunch_settings,
             solver_fn=generate_schedule,
+        )
+    except DatabaseConfigError:
+        raise HTTPException(
+            status_code=503,
+            detail="AI engine database configuration failed safety verification.",
         )
     except psycopg2.Error:
         raise HTTPException(status_code=500, detail="Database error during batch generation.")

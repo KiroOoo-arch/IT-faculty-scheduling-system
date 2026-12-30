@@ -624,6 +624,78 @@ def _aborted_response(
     }
 
 
+def _compute_future_sole_qualified_load(
+    cur: Any,
+    ordered_rows: list[dict[str, Any]],
+    subjects_by_section: dict[int, list[dict[str, Any]]],
+    all_subject_ids: set[int],
+) -> list[dict[int, float]]:
+    """
+    For each position `pos` in `ordered_rows`, compute the mandatory teaching
+    load (in hours) that each faculty member must preserve for *later* eligible
+    sections (`ordered_rows[pos + 1:]`) where they are the SOLE active
+    qualified instructor for a subject.
+
+    This is a mathematically sound necessary condition: in any complete valid
+    batch schedule, a sole-qualified instructor must teach all remaining
+    sections of that subject, so reserving those hours prevents greedy earlier
+    sections from exhausting that instructor on co-taught subjects and starving
+    a later section. It never excludes any globally valid complete batch
+    solution.
+    """
+    reservations: list[dict[int, float]] = [{} for _ in ordered_rows]
+    if not all_subject_ids or len(ordered_rows) <= 1:
+        return reservations
+
+    cur.execute(
+        """
+        SELECT DISTINCT f.id, f.name, f.max_teaching_load
+        FROM faculties f
+        JOIN faculty_subjects fs ON fs.faculty_id = f.id
+        WHERE fs.subject_id = ANY(%s)
+          AND f.is_active = true
+          AND f.name IS NOT NULL
+        ORDER BY f.id
+        """,
+        (sorted(all_subject_ids),),
+    )
+    faculty_rows = [dict(r) for r in cur.fetchall()]
+    if not faculty_rows:
+        return reservations
+
+    subject_qualified_faculty: dict[int, set[int]] = {sid: set() for sid in all_subject_ids}
+    for f in faculty_rows:
+        fid = int(f["id"])
+        cur.execute("SELECT subject_id FROM faculty_subjects WHERE faculty_id = %s", (fid,))
+        for r in cur.fetchall():
+            sid = int(r["subject_id"])
+            if sid in subject_qualified_faculty:
+                subject_qualified_faculty[sid].add(fid)
+
+    sole_faculty_by_subject: dict[int, int] = {
+        sid: next(iter(fids))
+        for sid, fids in subject_qualified_faculty.items()
+        if len(fids) == 1
+    }
+    if not sole_faculty_by_subject:
+        return reservations
+
+    running_future: dict[int, float] = {}
+    for pos in range(len(ordered_rows) - 1, -1, -1):
+        reservations[pos] = dict(running_future)
+        sec_id = int(ordered_rows[pos]["id"])
+        for subj in subjects_by_section.get(sec_id, []):
+            sid = int(subj["id"])
+            sole_fid = sole_faculty_by_subject.get(sid)
+            if sole_fid is None:
+                continue
+            hours = float(subj.get("lecture_hours") or 0) + float(subj.get("lab_hours") or 0)
+            if hours > 0:
+                running_future[sole_fid] = running_future.get(sole_fid, 0.0) + hours
+
+    return reservations
+
+
 def run_batch_generation(
     cur: Any,
     academic_year: str,
@@ -819,11 +891,15 @@ def run_batch_generation(
             preflight_diagnostics,
         )
 
+    future_sole_load_by_pos = _compute_future_sole_qualified_load(
+        cur, ordered_rows, subjects_by_section, all_subject_ids
+    )
+
     added_load_by_faculty: dict[int, float] = {}
     generated: list[dict[str, Any]] = []
     diagnostics: list[dict[str, Any]] = []
 
-    for row in ordered_rows:
+    for pos, row in enumerate(ordered_rows):
         sec_id = int(row["id"])
         section = {
             "id": sec_id,
@@ -924,6 +1000,12 @@ def run_batch_generation(
             total_hours_row = cur.fetchone()
             db_existing_hours = float(total_hours_row["total_hours"] or 0) if total_hours_row else 0.0
             existing_load_hours = db_existing_hours + added_load_by_faculty.get(fid, 0.0)
+            reserved_future_hours = future_sole_load_by_pos[pos].get(fid, 0.0)
+            effective_existing_load_hours = (
+                existing_load_hours + reserved_future_hours
+                if max_teaching_load is not None
+                else existing_load_hours
+            )
 
             faculty.append({
                 "id": fid,
@@ -932,7 +1014,7 @@ def run_batch_generation(
                 "available_days": available_days,
                 "available_windows": available_windows,
                 "max_teaching_load": max_teaching_load,
-                "existing_load_hours": existing_load_hours,
+                "existing_load_hours": effective_existing_load_hours,
             })
 
         if not faculty:
