@@ -18,6 +18,7 @@ class SanctumStatefulPreparationTest extends TestCase
 
     private const ORIGIN = 'http://localhost:5173';
 
+    // secret-scan:allow-next — synthetic password fixture for Sanctum stateful preparation tests
     private const PASSWORD = 'stateful-password-2026';
 
     #[Test]

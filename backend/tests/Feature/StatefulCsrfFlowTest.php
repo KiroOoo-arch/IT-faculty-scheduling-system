@@ -37,8 +37,10 @@ class StatefulCsrfFlowTest extends TestCase
 
     private const ORIGIN = 'http://127.0.0.1:5173';
 
+    // secret-scan:allow-next — synthetic password fixture for stateful CSRF flow tests
     private const PASSWORD = 'stateful-password-2026';
 
+    // secret-scan:allow-next — synthetic RFC 4648 Base32 TOTP secret fixture for stateful CSRF flow tests
     private const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
     private function createAdmin(bool $enrolled = false, string $email = 'admin@test.local'): User

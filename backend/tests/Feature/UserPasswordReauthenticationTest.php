@@ -22,10 +22,13 @@ class UserPasswordReauthenticationTest extends TestCase
 {
     use RefreshDatabase;
 
+    // secret-scan:allow-next — synthetic actor password fixture for password reauthentication tests
     private const ACTOR_PASSWORD = 'actor-password-2026';
 
+    // secret-scan:allow-next — synthetic target password fixture for password reauthentication tests
     private const TARGET_PASSWORD = 'target-password-2026';
 
+    // secret-scan:allow-next — synthetic replacement password fixture for password reauthentication tests
     private const NEW_PASSWORD = 'brand-new-password-2026';
 
     private User $actor;

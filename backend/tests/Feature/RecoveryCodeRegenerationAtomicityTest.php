@@ -32,6 +32,7 @@ class RecoveryCodeRegenerationAtomicityTest extends TestCase
 
     private string $password = 'password';
 
+    // secret-scan:allow-next — synthetic RFC 4648 Base32 TOTP secret fixture for recovery-code atomicity tests
     private string $secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
     /** @var array<int, string> the ten hashes that existed before regeneration */

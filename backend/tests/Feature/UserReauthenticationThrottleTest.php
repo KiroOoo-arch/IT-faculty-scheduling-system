@@ -30,12 +30,16 @@ class UserReauthenticationThrottleTest extends TestCase
 {
     use RefreshDatabase;
 
+    // secret-scan:allow-next — synthetic actor password fixture for reauthentication throttle tests
     private const ACTOR_PASSWORD = 'actor-password-2026';
 
+    // secret-scan:allow-next — synthetic secondary actor password fixture for reauthentication throttle tests
     private const OTHER_PASSWORD = 'other-password-2026';
 
+    // secret-scan:allow-next — synthetic target password fixture for reauthentication throttle tests
     private const TARGET_PASSWORD = 'target-password-2026';
 
+    // secret-scan:allow-next — synthetic rotated password fixture for reauthentication throttle tests
     private const NEW_PASSWORD = 'rotated-password-2026';
 
     private User $actor;

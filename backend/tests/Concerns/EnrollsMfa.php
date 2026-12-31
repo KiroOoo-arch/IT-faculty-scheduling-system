@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Crypt;
  */
 trait EnrollsMfa
 {
+    // secret-scan:allow-next — synthetic RFC 4648 Base32 TOTP secret fixture for automated MFA tests
     protected function enrollInMfa(User $user, string $secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'): User
     {
         $user->forceFill([

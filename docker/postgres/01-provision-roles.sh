@@ -122,14 +122,17 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 CREATE ROLE :"mig_user"
     WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+    -- secret-scan:allow-next — psql getenv variable reference populated from runtime environment for migration role
     PASSWORD :'mig_pass';
 
 CREATE ROLE :"api_user"
     WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+    -- secret-scan:allow-next — psql getenv variable reference populated from runtime environment for API role
     PASSWORD :'api_pass';
 
 CREATE ROLE :"eng_user"
     WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+    -- secret-scan:allow-next — psql getenv variable reference populated from runtime environment for AI engine role
     PASSWORD :'eng_pass';
 
 ALTER DATABASE :"db_name" OWNER TO :"mig_user";
@@ -153,6 +156,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"eng_user";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"mig_user" IN SCHEMA public
     GRANT SELECT ON TABLES TO :"eng_user";
 
+-- secret-scan:allow-next — psql getenv variable reference for rotated random bootstrap password
 ALTER ROLE :"boot_user" WITH PASSWORD :'boot_rot_pass';
 ALTER ROLE :"boot_user" WITH NOLOGIN NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 SQL

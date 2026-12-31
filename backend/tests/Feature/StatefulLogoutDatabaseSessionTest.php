@@ -26,8 +26,10 @@ class StatefulLogoutDatabaseSessionTest extends TestCase
 
     private const REFERER = 'http://127.0.0.1:5173/';
 
+    // secret-scan:allow-next — synthetic password fixture for database-session stateful logout tests
     private const PASSWORD = 'db-session-logout-password-2026';
 
+    // secret-scan:allow-next — synthetic RFC 4648 Base32 TOTP secret fixture for database-session stateful logout tests
     private const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
     protected function setUp(): void

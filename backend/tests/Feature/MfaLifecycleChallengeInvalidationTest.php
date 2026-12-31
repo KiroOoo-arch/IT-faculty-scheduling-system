@@ -24,6 +24,7 @@ class MfaLifecycleChallengeInvalidationTest extends TestCase
 {
     use RefreshDatabase;
 
+    // secret-scan:allow-next — synthetic admin password fixture for MFA lifecycle invalidation tests
     private const ADMIN_PASSWORD = 'admin-password-2026';
 
     private User $admin;

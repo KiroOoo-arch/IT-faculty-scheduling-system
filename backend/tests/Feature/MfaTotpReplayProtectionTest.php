@@ -31,6 +31,7 @@ class MfaTotpReplayProtectionTest extends TestCase
         $this->google2fa->setWindow(1);
     }
 
+    // secret-scan:allow-next — synthetic RFC 4648 Base32 TOTP secret fixture for replay-protection tests
     private function createEnrolledAdmin(string $secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'): User
     {
         $user = User::create([

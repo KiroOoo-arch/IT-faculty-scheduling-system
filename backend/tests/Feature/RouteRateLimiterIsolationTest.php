@@ -18,8 +18,10 @@ class RouteRateLimiterIsolationTest extends TestCase
 {
     use RefreshDatabase;
 
+    // secret-scan:allow-next — synthetic password fixture for route rate-limiter isolation tests
     private const PASSWORD = 'limiter-test-password-2026';
 
+    // secret-scan:allow-next — synthetic RFC 4648 Base32 TOTP secret fixture for route rate-limiter isolation tests
     private const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
     private function createEnrolledAdmin(string $email = 'limiter-admin@test.local'): User

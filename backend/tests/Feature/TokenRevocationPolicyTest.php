@@ -33,6 +33,7 @@ class TokenRevocationPolicyTest extends TestCase
 {
     use RefreshDatabase;
 
+    // secret-scan:allow-next — synthetic password fixture for token revocation policy tests
     private const PASSWORD = 'policy-password-2026';
 
     private User $admin;

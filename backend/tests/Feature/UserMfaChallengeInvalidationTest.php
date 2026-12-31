@@ -23,10 +23,13 @@ class UserMfaChallengeInvalidationTest extends TestCase
 {
     use RefreshDatabase;
 
+    // secret-scan:allow-next — synthetic actor password fixture for MFA challenge invalidation tests
     private const ACTOR_PASSWORD = 'actor-password-2026';
 
+    // secret-scan:allow-next — synthetic target password fixture for MFA challenge invalidation tests
     private const TARGET_PASSWORD = 'target-password-2026';
 
+    // secret-scan:allow-next — synthetic replacement password fixture for MFA challenge invalidation tests
     private const NEW_PASSWORD = 'brand-new-password-2026';
 
     private User $actor;
