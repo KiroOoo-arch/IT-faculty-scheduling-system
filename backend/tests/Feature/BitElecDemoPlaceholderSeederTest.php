@@ -331,7 +331,7 @@ class BitElecDemoPlaceholderSeederTest extends TestCase
                 config(['app.env' => $case['config_env']]);
 
                 try {
-                    $this->seed(BitElecDemoPlaceholderSeeder::class);
+                    $this->app->make(BitElecDemoPlaceholderSeeder::class)->run();
                     $this->fail('Expected BitElecDemoPlaceholderSeeder to refuse unsafe environment.');
                 } catch (\RuntimeException $e) {
                     $this->assertStringContainsString('Refusing to run BitElecDemoPlaceholderSeeder', $e->getMessage());
