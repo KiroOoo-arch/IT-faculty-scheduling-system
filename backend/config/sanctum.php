@@ -3,7 +3,6 @@
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Laravel\Sanctum\Http\Middleware\AuthenticateSession;
-use Laravel\Sanctum\Sanctum;
 
 return [
 
@@ -19,23 +18,42 @@ return [
     */
 
     'stateful' => (function (): array {
-        $applicationUrl = (string) config('app.url');
-        $applicationHost = parse_url($applicationUrl, PHP_URL_HOST) ?: 'localhost';
-        $applicationPort = parse_url($applicationUrl, PHP_URL_PORT);
+        $configuredAppUrl = env('APP_URL');
+        $applicationUrl = is_string($configuredAppUrl) && trim($configuredAppUrl) !== ''
+            ? trim($configuredAppUrl)
+            : 'http://localhost';
 
-        return array_values(array_unique(array_filter(array_merge(
-            explode(',', (string) env(
-                'SANCTUM_STATEFUL_DOMAINS',
-                'localhost,localhost:3000,localhost:5173,127.0.0.1,127.0.0.1:5173,127.0.0.1:8000,::1',
-            )),
-            // The application's own host always belongs here, even when the
-            // environment overrides the list: a first-party sign-in served from
-            // the API origin must still be stateful.
-            [
-                Sanctum::currentApplicationUrlWithPort(),
-                $applicationPort ? $applicationHost.':'.$applicationPort : $applicationHost,
-            ],
-        ))));
+        $parsedHost = parse_url($applicationUrl, PHP_URL_HOST);
+        $parsedPort = parse_url($applicationUrl, PHP_URL_PORT);
+
+        if (is_string($parsedHost) && $parsedHost !== '') {
+            $normalizedHost = strtolower($parsedHost);
+            $applicationHostWithPort = ($parsedPort !== null && $parsedPort !== false)
+                ? $normalizedHost.':'.$parsedPort
+                : $normalizedHost;
+        } else {
+            $applicationHostWithPort = 'localhost';
+        }
+
+        $configuredDomains = env(
+            'SANCTUM_STATEFUL_DOMAINS',
+            'localhost,localhost:3000,localhost:5173,127.0.0.1,127.0.0.1:5173,127.0.0.1:8000,::1',
+        );
+
+        $domains = array_map(
+            static fn (string $domain): string => trim($domain),
+            explode(',', is_string($configuredDomains) ? $configuredDomains : ''),
+        );
+
+        // The application's own host always belongs here, even when the
+        // environment overrides the list: a first-party sign-in served from
+        // the API origin must still be stateful.
+        $domains[] = $applicationHostWithPort;
+
+        return array_values(array_unique(array_filter(
+            $domains,
+            static fn (string $domain): bool => $domain !== '',
+        )));
     })(),
 
     /*

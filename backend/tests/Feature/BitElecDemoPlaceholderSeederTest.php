@@ -310,4 +310,265 @@ class BitElecDemoPlaceholderSeederTest extends TestCase
             }
         }
     }
+
+    #[Test]
+    public function it_refuses_to_run_in_production_or_unverified_environments_without_writing(): void
+    {
+        $originalAppEnv = app()->environment();
+        $originalConfigEnv = config('app.env');
+
+        try {
+            $cases = [
+                ['app_env' => 'production', 'config_env' => 'testing'],
+                ['app_env' => 'testing', 'config_env' => 'production'],
+                ['app_env' => 'staging', 'config_env' => 'staging'],
+                ['app_env' => 'e2e', 'config_env' => 'e2e'],
+                ['app_env' => '', 'config_env' => ''],
+            ];
+
+            foreach ($cases as $case) {
+                app()->instance('env', $case['app_env']);
+                config(['app.env' => $case['config_env']]);
+
+                try {
+                    $this->seed(BitElecDemoPlaceholderSeeder::class);
+                    $this->fail('Expected BitElecDemoPlaceholderSeeder to refuse unsafe environment.');
+                } catch (\RuntimeException $e) {
+                    $this->assertStringContainsString('Refusing to run BitElecDemoPlaceholderSeeder', $e->getMessage());
+                }
+
+                $this->assertSame(0, Room::count());
+                $this->assertSame(0, Section::count());
+            }
+        } finally {
+            app()->instance('env', $originalAppEnv);
+            config(['app.env' => $originalConfigEnv]);
+        }
+    }
+
+    #[Test]
+    public function it_refuses_local_environment_without_explicit_demo_mode_opt_in(): void
+    {
+        $originalAppEnv = app()->environment();
+        $originalConfigEnv = config('app.env');
+        $snapshot = $this->snapshotEnv(['ITFSS_DEMO_MODE']);
+
+        try {
+            app()->instance('env', 'local');
+            config(['app.env' => 'local']);
+            $this->setEnv('ITFSS_DEMO_MODE', 'false');
+
+            try {
+                $this->seed(BitElecDemoPlaceholderSeeder::class);
+                $this->fail('Expected BitElecDemoPlaceholderSeeder to refuse local without ITFSS_DEMO_MODE=true.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('ITFSS_DEMO_MODE=true', $e->getMessage());
+            }
+
+            $this->assertSame(0, Room::count());
+            $this->assertSame(0, Section::count());
+        } finally {
+            app()->instance('env', $originalAppEnv);
+            config(['app.env' => $originalConfigEnv]);
+            $this->restoreEnv($snapshot);
+        }
+    }
+
+    #[Test]
+    public function it_refuses_local_demo_mode_against_forbidden_database_or_production_role(): void
+    {
+        $originalAppEnv = app()->environment();
+        $originalConfig = [
+            'app.env' => config('app.env'),
+            'database.default' => config('database.default'),
+            'database.connections.pgsql.database' => config('database.connections.pgsql.database'),
+            'database.connections.pgsql.username' => config('database.connections.pgsql.username'),
+            'database.connections.pgsql.url' => config('database.connections.pgsql.url'),
+        ];
+        $snapshot = $this->snapshotEnv([
+            'ITFSS_DEMO_MODE',
+            'ITFSS_DEMO_EXPECTED_DB',
+            'ITFSS_DEMO_EXPECTED_USER',
+            'DB_URL',
+            'DATABASE_URL',
+        ]);
+
+        try {
+            app()->instance('env', 'local');
+            $this->setEnv('ITFSS_DEMO_MODE', 'true');
+            $this->setEnv('DB_URL', null);
+            $this->setEnv('DATABASE_URL', null);
+
+            $cases = [
+                [
+                    'db' => 'scheduling_system',
+                    'user' => 'itfss_track_a_runtime',
+                ],
+                [
+                    'db' => 'itfss_track_a_demo',
+                    'user' => 'itfss_prod_api',
+                ],
+            ];
+
+            foreach ($cases as $case) {
+                config([
+                    'app.env' => 'local',
+                    'database.default' => 'pgsql',
+                    'database.connections.pgsql.database' => $case['db'],
+                    'database.connections.pgsql.username' => $case['user'],
+                    'database.connections.pgsql.url' => '',
+                ]);
+                $this->setEnv('ITFSS_DEMO_EXPECTED_DB', $case['db']);
+                $this->setEnv('ITFSS_DEMO_EXPECTED_USER', $case['user']);
+
+                try {
+                    $this->seed(BitElecDemoPlaceholderSeeder::class);
+                    $this->fail('Expected BitElecDemoPlaceholderSeeder to refuse forbidden target or production role.');
+                } catch (\RuntimeException $e) {
+                    $this->assertStringContainsString('Refusing to run BitElecDemoPlaceholderSeeder', $e->getMessage());
+                }
+            }
+        } finally {
+            app()->instance('env', $originalAppEnv);
+            config($originalConfig);
+            $this->restoreEnv($snapshot);
+        }
+
+        $this->assertSame(0, Room::count());
+        $this->assertSame(0, Section::count());
+    }
+
+    #[Test]
+    public function it_refuses_testing_environment_against_unsafe_database_targets(): void
+    {
+        $originalConfig = [
+            'database.default' => config('database.default'),
+            'database.connections.sqlite.database' => config('database.connections.sqlite.database'),
+            'database.connections.sqlite.url' => config('database.connections.sqlite.url'),
+            'database.connections.pgsql.database' => config('database.connections.pgsql.database'),
+            'database.connections.pgsql.username' => config('database.connections.pgsql.username'),
+            'database.connections.pgsql.url' => config('database.connections.pgsql.url'),
+        ];
+        $snapshot = $this->snapshotEnv(['ITFSS_DEMO_MODE', 'DB_URL', 'DATABASE_URL']);
+
+        try {
+            $this->setEnv('ITFSS_DEMO_MODE', 'false');
+            $this->setEnv('DB_URL', null);
+            $this->setEnv('DATABASE_URL', null);
+
+            // File-backed SQLite must be refused before opening any file.
+            config([
+                'database.default' => 'sqlite',
+                'database.connections.sqlite.database' => database_path('unsafe-demo-test.sqlite'),
+                'database.connections.sqlite.url' => '',
+            ]);
+
+            try {
+                $this->seed(BitElecDemoPlaceholderSeeder::class);
+                $this->fail('Expected BitElecDemoPlaceholderSeeder to refuse file-backed SQLite.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString(':memory:', $e->getMessage());
+            }
+
+            // Unallowlisted PostgreSQL database must be refused before connecting.
+            config([
+                'database.default' => 'pgsql',
+                'database.connections.pgsql.database' => 'scheduling_system',
+                'database.connections.pgsql.username' => 'its_test_runner',
+                'database.connections.pgsql.url' => '',
+            ]);
+
+            try {
+                $this->seed(BitElecDemoPlaceholderSeeder::class);
+                $this->fail('Expected BitElecDemoPlaceholderSeeder to refuse unallowlisted PostgreSQL target.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('not an allowlisted disposable test database', $e->getMessage());
+            }
+
+            // Non-empty DB_URL override must be refused without echoing the URL or placeholder credentials.
+            config([
+                'database.default' => 'sqlite',
+                'database.connections.sqlite.database' => ':memory:',
+                'database.connections.sqlite.url' => '',
+            ]);
+            $this->setEnv('DB_URL', 'postgresql://placeholder_user:placeholder_pass@127.0.0.1:5432/other_db');
+
+            try {
+                $this->seed(BitElecDemoPlaceholderSeeder::class);
+                $this->fail('Expected BitElecDemoPlaceholderSeeder to refuse DB_URL override.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('DB_URL and DATABASE_URL', $e->getMessage());
+                $this->assertStringNotContainsString('postgresql://', $e->getMessage());
+                $this->assertStringNotContainsString('placeholder_pass', $e->getMessage());
+            }
+        } finally {
+            config($originalConfig);
+            $this->restoreEnv($snapshot);
+        }
+
+        $this->assertSame(0, Room::count());
+        $this->assertSame(0, Section::count());
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @return array<string, array{has_env: bool, env: mixed, has_server: bool, server: mixed, has_getenv: bool, getenv: string|false}>
+     */
+    private function snapshotEnv(array $keys): array
+    {
+        $snapshot = [];
+        foreach ($keys as $key) {
+            $getenv = getenv($key);
+            $snapshot[$key] = [
+                'has_env' => array_key_exists($key, $_ENV),
+                'env' => $_ENV[$key] ?? null,
+                'has_server' => array_key_exists($key, $_SERVER),
+                'server' => $_SERVER[$key] ?? null,
+                'has_getenv' => $getenv !== false,
+                'getenv' => $getenv,
+            ];
+        }
+
+        return $snapshot;
+    }
+
+    private function setEnv(string $key, ?string $value): void
+    {
+        if ($value === null) {
+            unset($_ENV[$key], $_SERVER[$key]);
+            putenv($key);
+
+            return;
+        }
+
+        $_ENV[$key] = $value;
+        $_SERVER[$key] = $value;
+        putenv($key.'='.$value);
+    }
+
+    /**
+     * @param  array<string, array{has_env: bool, env: mixed, has_server: bool, server: mixed, has_getenv: bool, getenv: string|false}>  $snapshot
+     */
+    private function restoreEnv(array $snapshot): void
+    {
+        foreach ($snapshot as $key => $state) {
+            if ($state['has_env']) {
+                $_ENV[$key] = $state['env'];
+            } else {
+                unset($_ENV[$key]);
+            }
+
+            if ($state['has_server']) {
+                $_SERVER[$key] = $state['server'];
+            } else {
+                unset($_SERVER[$key]);
+            }
+
+            if ($state['has_getenv']) {
+                putenv($key.'='.$state['getenv']);
+            } else {
+                putenv($key);
+            }
+        }
+    }
 }

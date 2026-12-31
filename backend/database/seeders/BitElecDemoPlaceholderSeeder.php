@@ -2,13 +2,17 @@
 
 namespace Database\Seeders;
 
+use App\Exceptions\DemoDatabaseTargetException;
 use App\Models\Department;
 use App\Models\Faculty;
 use App\Models\FacultyAvailability;
 use App\Models\Room;
 use App\Models\Section;
 use App\Models\Subject;
+use App\Support\DemoDatabaseTargetGuard;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
+use PDO;
 use RuntimeException;
 
 /**
@@ -48,6 +52,28 @@ use RuntimeException;
 class BitElecDemoPlaceholderSeeder extends Seeder
 {
     public const ACADEMIC_YEAR = '2026-2027';
+
+    private const ALLOWED_ENVIRONMENTS = ['local', 'testing'];
+
+    private const ALLOWED_TESTING_PGSQL_DATABASES = [
+        'scheduling_system_testing',
+        'scheduling_system_phase2_test_20261011',
+    ];
+
+    private const ADDITIONAL_REFUSED_DATABASES = [
+        'itfss_e2e_ci',
+        'scheduling_system_testing_archive_20261231',
+    ];
+
+    private const ADDITIONAL_REFUSED_ROLES = [
+        'itfss_prod_bootstrap',
+        'itfss_prod_migrator',
+        'itfss_prod_api',
+        'itfss_prod_engine',
+        'itfss_e2e_bootstrap',
+        'itfss_e2e_migrator',
+        'itfss_e2e_user',
+    ];
 
     /** Preserved verified year => semester mapping (First / Second / First). */
     public const SEMESTER_BY_YEAR = [
@@ -239,6 +265,8 @@ class BitElecDemoPlaceholderSeeder extends Seeder
 
     public function run(): void
     {
+        $this->assertSafeExecutionTarget();
+
         $this->seedRooms();
         $subjects = $this->seedReviewedBitAndSharedSubjects();
 
@@ -263,6 +291,274 @@ class BitElecDemoPlaceholderSeeder extends Seeder
         $sections = $this->seedSections($bitDepartmentId, $elecDepartmentId);
         $this->attachSubjectsToSections($sections, $freshSubjects);
         $this->seedFaculty();
+    }
+
+    /**
+     * Fail-closed guard executed before any seeder write or sub-seeder call.
+     *
+     * Refuses cached configuration, production or unverified environments,
+     * non-testing invocations without explicit Track A demo mode and verified
+     * live PostgreSQL target identity, and testing invocations pointing at
+     * unsafe or unallowlisted database targets. Error messages never include
+     * passwords, tokens, DSNs, or connection URLs.
+     */
+    private function assertSafeExecutionTarget(): void
+    {
+        if (app()->configurationIsCached()) {
+            throw new RuntimeException(
+                'Refusing to run BitElecDemoPlaceholderSeeder: Laravel configuration is cached; run php artisan config:clear so target safety checks evaluate live settings.'
+            );
+        }
+
+        $appEnv = strtolower(trim((string) app()->environment()));
+        $configEnv = strtolower(trim((string) config('app.env', 'production')));
+
+        if (
+            $appEnv === ''
+            || $configEnv === ''
+            || $appEnv === 'production'
+            || $configEnv === 'production'
+            || ! in_array($appEnv, self::ALLOWED_ENVIRONMENTS, true)
+            || ! in_array($configEnv, self::ALLOWED_ENVIRONMENTS, true)
+        ) {
+            throw new RuntimeException(
+                'Refusing to run BitElecDemoPlaceholderSeeder: only explicit non-production environments (local or testing) are permitted.'
+            );
+        }
+
+        $isTesting = ($appEnv === 'testing' && $configEnv === 'testing');
+
+        if (! $isTesting || DemoDatabaseTargetGuard::isDemoModeEnabled()) {
+            if (! DemoDatabaseTargetGuard::isDemoModeEnabled()) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder outside testing unless ITFSS_DEMO_MODE=true is explicitly enabled for a dedicated Track A demo database.'
+                );
+            }
+
+            $context = DemoDatabaseTargetGuard::contextFromRuntime(requireExpectedUser: true);
+
+            $this->assertNotAdditionalRefusedDatabase((string) ($context['expected_db'] ?? ''));
+            $this->assertNotAdditionalRefusedDatabase((string) ($context['configured_db'] ?? ''));
+            $this->assertNotAdditionalRefusedRole((string) ($context['expected_user'] ?? ''));
+            $this->assertNotAdditionalRefusedRole((string) ($context['configured_user'] ?? ''));
+
+            try {
+                $identity = DemoDatabaseTargetGuard::verify($context);
+            } catch (DemoDatabaseTargetException $e) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: '.$e->getMessage(),
+                    0,
+                    $e
+                );
+            }
+
+            $this->assertNotAdditionalRefusedDatabase($identity['database']);
+            $this->assertNotAdditionalRefusedRole($identity['user']);
+
+            return;
+        }
+
+        $driver = strtolower(trim((string) config('database.default', '')));
+        $envDbUrl = $this->readProcessEnv('DB_URL');
+        $envDatabaseUrl = $this->readProcessEnv('DATABASE_URL');
+        $configuredUrl = trim((string) config("database.connections.{$driver}.url", ''));
+
+        if (
+            $configuredUrl !== ''
+            || ($envDbUrl !== null && trim($envDbUrl) !== '')
+            || ($envDatabaseUrl !== null && trim($envDatabaseUrl) !== '')
+        ) {
+            throw new RuntimeException(
+                'Refusing to run BitElecDemoPlaceholderSeeder: DB_URL and DATABASE_URL overrides must be unset or empty.'
+            );
+        }
+
+        if ($driver === 'sqlite') {
+            $configuredDb = trim((string) config('database.connections.sqlite.database', ''));
+            if ($configuredDb !== ':memory:') {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: SQLite testing requires the process-local :memory: database.'
+                );
+            }
+
+            $connection = DB::connection('sqlite');
+            if (
+                $connection->getDriverName() !== 'sqlite'
+                || trim((string) $connection->getDatabaseName()) !== ':memory:'
+            ) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: active SQLite connection is not process-local :memory:.'
+                );
+            }
+
+            try {
+                $statement = $connection->getPdo()->query('PRAGMA database_list');
+                $rows = $statement !== false ? $statement->fetchAll(PDO::FETCH_ASSOC) : false;
+            } catch (\Throwable) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: unable to verify live SQLite database identity.'
+                );
+            }
+            if (! is_array($rows)) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: unable to verify live SQLite database identity.'
+                );
+            }
+
+            $mainRow = null;
+            foreach ($rows as $row) {
+                if (is_array($row) && ($row['name'] ?? null) === 'main') {
+                    $mainRow = $row;
+                    break;
+                }
+            }
+
+            if ($mainRow === null || trim((string) ($mainRow['file'] ?? '')) !== '') {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: live SQLite main database is not process-local :memory:.'
+                );
+            }
+
+            return;
+        }
+
+        if ($driver === 'pgsql') {
+            $configuredDb = trim((string) config('database.connections.pgsql.database', ''));
+            $configuredUser = trim((string) config('database.connections.pgsql.username', ''));
+
+            if (
+                $configuredDb === ''
+                || DemoDatabaseTargetGuard::isForbiddenDatabase($configuredDb)
+                || in_array(strtolower($configuredDb), self::ADDITIONAL_REFUSED_DATABASES, true)
+                || ! in_array($configuredDb, self::ALLOWED_TESTING_PGSQL_DATABASES, true)
+            ) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: PostgreSQL testing target is not an allowlisted disposable test database.'
+                );
+            }
+
+            if (
+                $configuredUser !== ''
+                && (
+                    DemoDatabaseTargetGuard::isForbiddenRole($configuredUser)
+                    || in_array(strtolower($configuredUser), self::ADDITIONAL_REFUSED_ROLES, true)
+                )
+            ) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: configured PostgreSQL role is disallowed.'
+                );
+            }
+
+            if (DB::connection('pgsql')->getDriverName() !== 'pgsql') {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: active connection driver is not PostgreSQL.'
+                );
+            }
+
+            try {
+                $live = DemoDatabaseTargetGuard::queryLiveIdentity();
+            } catch (DemoDatabaseTargetException $e) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: '.$e->getMessage(),
+                    0,
+                    $e
+                );
+            }
+
+            $liveDb = trim((string) ($live['db'] ?? ''));
+            $liveUser = trim((string) ($live['usr'] ?? ''));
+            $isSuperuser = self::normalizePgBool($live['is_superuser'] ?? null);
+
+            if (
+                $liveDb === ''
+                || $liveDb !== $configuredDb
+                || DemoDatabaseTargetGuard::isForbiddenDatabase($liveDb)
+                || in_array(strtolower($liveDb), self::ADDITIONAL_REFUSED_DATABASES, true)
+                || ! in_array($liveDb, self::ALLOWED_TESTING_PGSQL_DATABASES, true)
+            ) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: live PostgreSQL current_database() failed target verification.'
+                );
+            }
+
+            if (
+                $liveUser === ''
+                || ($configuredUser !== '' && $liveUser !== $configuredUser)
+                || DemoDatabaseTargetGuard::isForbiddenRole($liveUser)
+                || in_array(strtolower($liveUser), self::ADDITIONAL_REFUSED_ROLES, true)
+                || $isSuperuser !== false
+            ) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: live PostgreSQL current_user failed non-superuser role verification.'
+                );
+            }
+
+            return;
+        }
+
+        throw new RuntimeException(
+            'Refusing to run BitElecDemoPlaceholderSeeder: unsupported database connection driver.'
+        );
+    }
+
+    private function assertNotAdditionalRefusedDatabase(string $database): void
+    {
+        $normalized = strtolower(trim($database));
+        if ($normalized !== '' && in_array($normalized, self::ADDITIONAL_REFUSED_DATABASES, true)) {
+            throw new RuntimeException(
+                'Refusing to run BitElecDemoPlaceholderSeeder: target database is explicitly disallowed.'
+            );
+        }
+    }
+
+    private function assertNotAdditionalRefusedRole(string $role): void
+    {
+        $normalized = strtolower(trim($role));
+        if ($normalized !== '' && in_array($normalized, self::ADDITIONAL_REFUSED_ROLES, true)) {
+            throw new RuntimeException(
+                'Refusing to run BitElecDemoPlaceholderSeeder: target database role is explicitly disallowed.'
+            );
+        }
+    }
+
+    private function readProcessEnv(string $key): ?string
+    {
+        foreach ([$_ENV, $_SERVER] as $bag) {
+            if (array_key_exists($key, $bag) && $bag[$key] !== null && (string) $bag[$key] !== '') {
+                return (string) $bag[$key];
+            }
+        }
+
+        $value = getenv($key);
+
+        if ($value !== false && $value !== '') {
+            return (string) $value;
+        }
+
+        return null;
+    }
+
+    private static function normalizePgBool(mixed $value): ?bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if (is_int($value)) {
+            return $value !== 0;
+        }
+
+        if (is_string($value)) {
+            $lower = strtolower(trim($value));
+            if (in_array($lower, ['t', 'true', '1', 'yes', 'on'], true)) {
+                return true;
+            }
+            if (in_array($lower, ['f', 'false', '0', 'no', 'off'], true)) {
+                return false;
+            }
+        }
+
+        return null;
     }
 
     /**

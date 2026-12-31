@@ -2,7 +2,7 @@
 
 ## AI-Assisted Student-Centered Constraint-Based Faculty, Classroom, and Laboratory Scheduling System
 
-*Status: **Milestone 2 production-hardening configuration implemented on `release/itfss-production-hardening-20261231`; NOT yet verified by Milestone 3 CI/PostgreSQL/OR-Tools suites or deployed to production.** All runtime validation, staging drills, secret provisioning, TLS certificates, migrations, and go-live require separate owner authorization.*
+*Status: **Milestone 2 production-hardening configuration implemented on `release/itfss-production-hardening-20261231`; Milestone 3 CI (`52976153445`), full PostgreSQL 17 backend PHPUnit (`832` tests, `9` SQLite-only skipped), and MFA-focused SQLite suite (`297/297`) have passed on `143d95205ab0055e815c1c956b265736c9b75c16`. Full Python OR-Tools AI engine tests, fresh release-candidate Playwright E2E, and Milestones 4–5 remain pending.** All live runtime validation, staging drills, secret provisioning, TLS certificates, migrations, and go-live require separate owner authorization.*
 
 Companion docs: `Implementation_Status.md`, `System-Architecture.md`, `Data-Privacy-and-Security.md`.
 
@@ -13,14 +13,14 @@ Companion docs: `Implementation_Status.md`, `System-Architecture.md`, `Data-Priv
 | Check | Status | Evidence |
 |---|---|---|
 | Track A BIT/ELEC demo & scheduling acceptance | Accepted | Baseline `846501135678d88ad04636c7bef8a6aa537dced3` |
-| MFA integration & QR SVG XML-declaration fix | E2E Verified | `635997aaee727fcabf60fe7392030844ceb4e45c` — Run `52915341107` (4/4 Playwright jobs passed: `auth-mfa`, `session-csrf`, `workspace-ui`, `recovery`) |
+| MFA integration & QR SVG XML-declaration fix (ancestor commit only) | E2E Verified (ancestor only) | `635997aaee727fcabf60fe7392030844ceb4e45c` — Run `52915341107` (4/4 Playwright jobs passed: `auth-mfa`, `session-csrf`, `workspace-ui`, `recovery`). **Does not** verify release-candidate head `143d95205ab0055e815c1c956b265736c9b75c16`. |
 | Main CI packaging validation (pre-hardening) | Passed on `main` | `847e26a074d19c4e8e2b94c2e18a74ba89a260ed` — Run `52898511915` (4/4 jobs passed: `Secret scan`, `Lint & build`, `Guard & gate self-tests`, `Container & Caddy validation`) |
-| Local PHP unit tests for MFA rate limiters & DB-session logout | Passed locally (SQLite `:memory:`) | 2026-12-31: `RouteRateLimiterIsolationTest` (3/3, 240 assertions) & `StatefulLogoutDatabaseSessionTest` (2/2, 57 assertions) |
+| Release-candidate CI (incl. Milestone 2 hardening checks) | **Passed** | `143d95205ab0055e815c1c956b265736c9b75c16` — Run `52976153445` (completed, success; 4/4 jobs passed: `Secret scan`, `Guard & gate self-tests`, `Container & Caddy validation`, `Lint & build`). `Container & Caddy validation` covered Compose validation, image builds, engine key-permission checks, and Caddy syntax validation; it did **not** start live services or prove staging runtime behavior. |
+| Full PostgreSQL 17 backend PHPUnit suite on release candidate (incl. `TrustedProxyConfigTest` & `CorsOriginConfigTest`) | **Passed** | `832` tests, `5,238` assertions, `0` failures, `0` errors, `9` skipped (SQLite-specific cases: `7` in `SectionSubjectMigrationLifecycleTest` and `2` trigger-based rollback cases in `SectionSubjectUniquenessTest`). Run on the final pre-commit working tree subsequently committed unchanged as `143d95205ab0055e815c1c956b265736c9b75c16`. Log: `C:\Users\casia\AppData\Local\Temp\itfss-phpunit-full-run-20261231-pass3.log`. |
+| MFA-focused SQLite PHPUnit suite (`phpunit.mfa.xml`) | **Passed** | `297` tests, `2,915` assertions, `0` failures, `0` errors, `0` skipped. Scoped MFA SQLite suite (not the complete backend suite). |
 | Local frontend QR sanitizer & MFA flow Node tests | Passed locally | 2026-12-31: `qrSvg.test.mjs` + `mfaAuthFlow.test.mjs` (14/14 passed), `npm run lint` (0 errors/warnings), `npm run build` |
-| Milestone 2 hardening (`TrustedProxyConfig`, `CorsOriginConfig`, 4-role PG scripts, 3-network Compose, Caddy headers, healthchecks, log rotation) | Implemented — static check only | **NOT YET** tested in CI, Docker Compose, or staging |
-| Full PostgreSQL 17 backend PHPUnit suite on release candidate | **Not executed** | Pending Milestone 3 (last full local baseline was pre-Track-A/pre-MFA on 2026-10-13: 289 tests / 1,402 assertions) |
 | Full Python OR-Tools AI engine test suite on release candidate | **Not executed** | Pending Milestone 3 (14 test modules in `ai-engine/tests/`) |
-| New `TrustedProxyConfigTest` & `CorsOriginConfigTest` | **Prepared — NOT executed** | Pending Milestone 3 |
+| Fresh Playwright E2E run on release-candidate SHA (`143d95205ab0055e815c1c956b265736c9b75c16`) | **Not executed** | Pending Milestone 3 |
 | 4-container Docker Compose runtime, TLS handshake & backup/restore drill | **Not executed** | Pending Milestone 4 |
 | Production VPS provisioning, secrets, TLS, go-live smoke checks | **Not started** | Pending Milestone 5 |
 
@@ -175,7 +175,7 @@ Safe SQL construction: both `01-provision-roles.sh` and `tighten-engine-grants.s
 
 ## 8. Remaining Operational & Roadmap Items
 
-- **Milestone 3**: Run `ci.yml` (incl. `Container & Caddy validation`), full PostgreSQL 17 backend PHPUnit suite (`phpunit.xml` + new `TrustedProxyConfigTest` / `CorsOriginConfigTest`), full Python OR-Tools AI engine test suite, and fresh `e2e-playwright.yml` on the release candidate.
+- **Milestone 3**: Release-candidate CI (`52976153445`, 4/4 jobs), full PostgreSQL 17 backend PHPUnit suite (`832` tests, `5,238` assertions, `0` failures, `0` errors, `9` SQLite-only skipped, incl. `TrustedProxyConfigTest` & `CorsOriginConfigTest`), and MFA-focused SQLite suite (`297/297`, `2,915` assertions) have **passed** for `143d95205ab0055e815c1c956b265736c9b75c16`. **Still pending:** full Python OR-Tools AI engine test suite and a fresh `e2e-playwright.yml` run on the release-candidate SHA.
 - **Milestone 4**: Boot full 4-container stack on disposable staging host; verify empty-volume initdb role provisioning, post-migration grant tightening, upgrade path (`departments:preflight`), TLS handshake, Caddy headers/CSP reports, and execute backup/restore/rollback drill.
 - **Milestone 5**: Provision VPS/DNS/firewall (`80/443` only), external secrets, TLS certs, off-host automated backups, external log aggregation/alerting, GitHub branch protection on `main`, and controlled go-live.
 - **Deferred (not deploy blockers)**: enforce CSP (after reviewing Report-Only reports), HSTS `includeSubDomains`/`preload` (after subdomain audit), signature-before-approval (`Planned-Signature-Approval.md`), PostgreSQL internal TLS (`DB_SSLMODE=verify-full`), `/api/reports/conflicts` rename, and updating `actions/setup-node@v4` in `e2e-playwright.yml`.

@@ -44,6 +44,85 @@ class SanctumStatefulPreparationTest extends TestCase
     }
 
     #[Test]
+    public function sanctum_stateful_domains_have_no_empty_or_leading_comma_entries_and_respect_env_overrides(): void
+    {
+        $runtimeDomains = config('sanctum.stateful');
+        $this->assertIsArray($runtimeDomains);
+        $this->assertSame(array_values(array_unique($runtimeDomains)), $runtimeDomains);
+
+        foreach ($runtimeDomains as $domain) {
+            $this->assertIsString($domain);
+            $this->assertNotSame('', $domain);
+            $this->assertSame(trim($domain), $domain);
+            $this->assertFalse(str_starts_with($domain, ','));
+        }
+
+        $keys = ['APP_URL', 'SANCTUM_STATEFUL_DOMAINS'];
+        $snapshot = [];
+        foreach ($keys as $key) {
+            $getenv = getenv($key);
+            $snapshot[$key] = [
+                'has_env' => array_key_exists($key, $_ENV),
+                'env' => $_ENV[$key] ?? null,
+                'has_server' => array_key_exists($key, $_SERVER),
+                'server' => $_SERVER[$key] ?? null,
+                'has_getenv' => $getenv !== false,
+                'getenv' => $getenv,
+            ];
+        }
+
+        $applyEnv = static function (string $key, ?string $value): void {
+            if ($value === null) {
+                unset($_ENV[$key], $_SERVER[$key]);
+                putenv($key);
+
+                return;
+            }
+
+            $_ENV[$key] = $value;
+            $_SERVER[$key] = $value;
+            putenv($key.'='.$value);
+        };
+
+        try {
+            $applyEnv('APP_URL', 'https://scheduling.example.edu');
+            $applyEnv('SANCTUM_STATEFUL_DOMAINS', ' scheduling.example.edu , , app.example.edu ');
+            $loaded = require config_path('sanctum.php');
+            $this->assertSame(['scheduling.example.edu', 'app.example.edu'], $loaded['stateful']);
+
+            $applyEnv('APP_URL', 'https://API.Example.EDU:8443/');
+            $applyEnv('SANCTUM_STATEFUL_DOMAINS', 'app.example.edu');
+            $loadedWithPort = require config_path('sanctum.php');
+            $this->assertSame(['app.example.edu', 'api.example.edu:8443'], $loadedWithPort['stateful']);
+
+            $applyEnv('APP_URL', null);
+            $applyEnv('SANCTUM_STATEFUL_DOMAINS', 'app.example.edu');
+            $loadedFallback = require config_path('sanctum.php');
+            $this->assertSame(['app.example.edu', 'localhost'], $loadedFallback['stateful']);
+        } finally {
+            foreach ($snapshot as $key => $state) {
+                if ($state['has_env']) {
+                    $_ENV[$key] = $state['env'];
+                } else {
+                    unset($_ENV[$key]);
+                }
+
+                if ($state['has_server']) {
+                    $_SERVER[$key] = $state['server'];
+                } else {
+                    unset($_SERVER[$key]);
+                }
+
+                if ($state['has_getenv']) {
+                    putenv($key.'='.$state['getenv']);
+                } else {
+                    putenv($key);
+                }
+            }
+        }
+    }
+
+    #[Test]
     public function sanctum_stateful_api_middleware_is_registered(): void
     {
         $kernel = app(Kernel::class);
