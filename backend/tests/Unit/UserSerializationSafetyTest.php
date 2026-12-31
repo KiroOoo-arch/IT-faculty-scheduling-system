@@ -28,6 +28,7 @@ class UserSerializationSafetyTest extends TestCase
             'password' => 'hashed-password-placeholder',
             'remember_token' => 'remember-token-placeholder',
             'mfa_secret' => 'encrypted-mfa-secret-placeholder',
+            'mfa_last_totp_step' => 59999999,
         ]);
 
         $rawAttributes = $user->getAttributes();
@@ -36,6 +37,7 @@ class UserSerializationSafetyTest extends TestCase
         $this->assertNotSame('', $storedPasswordHash);
         $this->assertNotSame('hashed-password-placeholder', $storedPasswordHash);
         $this->assertSame('encrypted-mfa-secret-placeholder', $rawAttributes['mfa_secret'] ?? null);
+        $this->assertSame(59999999, $rawAttributes['mfa_last_totp_step'] ?? null);
 
         $asArray = $user->toArray();
         $asJson = $user->toJson();
@@ -48,10 +50,12 @@ class UserSerializationSafetyTest extends TestCase
         $this->assertArrayNotHasKey('password', $asArray);
         $this->assertArrayNotHasKey('remember_token', $asArray);
         $this->assertArrayNotHasKey('mfa_secret', $asArray);
+        $this->assertArrayNotHasKey('mfa_last_totp_step', $asArray);
 
         $this->assertStringNotContainsString('hashed-password-placeholder', $asJson);
         $this->assertStringNotContainsString($storedPasswordHash, $asJson);
         $this->assertStringNotContainsString('remember-token-placeholder', $asJson);
         $this->assertStringNotContainsString('encrypted-mfa-secret-placeholder', $asJson);
+        $this->assertStringNotContainsString('59999999', $asJson);
     }
 }

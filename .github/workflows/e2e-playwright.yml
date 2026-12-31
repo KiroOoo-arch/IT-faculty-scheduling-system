@@ -1,0 +1,279 @@
+# Manual-only Phase 1 Playwright E2E workflow (dormant until explicitly dispatched).
+#
+# Each matrix suite runs in its own ubuntu-latest job with its own disposable
+# PostgreSQL 17 service (`itfss_e2e_ci`), fresh `APP_ENV=e2e` Laravel server
+# (real CSRF verification enabled), and Vite dev server. Splitting into four
+# jobs keeps every suite strictly inside `POST /api/login`'s `throttle:5,1` IP
+# budget without weakening production rate limits.
+#
+# Never uploads auth storage state, cookies, authorization headers, passwords,
+# TOTP secrets, recovery codes, screenshots, or raw failure traces.
+#
+# PostgreSQL 3-identity least-privilege model:
+#   - `itfss_e2e_bootstrap`: disposable container init & role provisioning only;
+#     after transferring DB/schema ownership and configuring grants/default
+#     privileges, its password is rotated to a discarded random value, its role
+#     is altered to `NOLOGIN NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+#     and the provisioning connection is closed immediately. It is never passed
+#     to Laravel, the seeder, or tests. (`NOSUPERUSER` is intentionally omitted
+#     because PostgreSQL 17 forbids removing `SUPERUSER` from the `initdb`
+#     bootstrap superuser (`BOOTSTRAP_SUPERUSERID`, OID 10); `NOLOGIN` +
+#     discarded password permanently prevents any new login session.)
+#   - `itfss_e2e_migrator`: non-superuser owner of `itfss_e2e_ci` / `public` used
+#     strictly for `php artisan migrate --force`; its password is cleared from
+#     GITHUB_ENV immediately after migration completes.
+#   - `itfss_e2e_user`: non-superuser, non-owning runtime/seeder role with
+#     LOGIN + NOSUPERUSER/NOCREATEDB/NOCREATEROLE/NOINHERIT/NOREPLICATION/
+#     NOBYPASSRLS, no role memberships, CONNECT on DB, USAGE on `public`, and
+#     table/sequence DML grants (no schema CREATE, no TRUNCATE, no DDL).
+#
+# Verified POST /api/login budgets per matrix job (throttle:5,1 preserved):
+#   - auth-mfa: 5 | recovery: 4 | session-csrf: 2 | workspace-ui: 2 (incl. setup)
+#
+# Action reference note: the `uses:` entries below retain mutable major-version
+# tags (NOT full immutable 40-character commit-SHA pins) because upstream commit
+# SHAs could not be authoritatively verified without live GitHub API access
+# during this offline remediation. No SHA was guessed or fabricated.
+
+name: E2E Playwright (Manual)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-playwright-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: E2E (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - auth-mfa
+          - recovery
+          - session-csrf
+          - workspace-ui
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: itfss_e2e_ci
+          POSTGRES_USER: itfss_e2e_bootstrap
+          POSTGRES_PASSWORD: ${{ format('e2e-init-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.suite) }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -p 5432 -d itfss_e2e_ci"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      APP_ENV: e2e
+      APP_DEBUG: 'false'
+      APP_URL: http://127.0.0.1:8000
+      FRONTEND_URL: http://127.0.0.1:5173
+      SANCTUM_STATEFUL_DOMAINS: 127.0.0.1:5173,localhost:5173
+      ITFSS_E2E_MODE: 'true'
+      ITFSS_DEMO_MODE: 'false'
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: itfss_e2e_ci
+      DB_USERNAME: itfss_e2e_user
+      CACHE_STORE: file
+      SESSION_DRIVER: database
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      E2E_BASE_URL: http://127.0.0.1:5173
+      E2E_API_ORIGIN: http://127.0.0.1:8000
+      E2E_START_VITE: 'true'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_pgsql, iconv, openssl
+          coverage: none
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install backend dependencies from lockfile
+        working-directory: backend
+        run: |
+          composer install --no-interaction --no-scripts --no-plugins --prefer-dist
+          php artisan package:discover --ansi
+
+      - name: Generate ephemeral secrets and provision least-privilege PostgreSQL roles
+        working-directory: backend
+        env:
+          PG_BOOTSTRAP_USER: itfss_e2e_bootstrap
+          PG_BOOTSTRAP_PASSWORD: ${{ format('e2e-init-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.suite) }}
+        run: |
+          echo "::add-mask::${PG_BOOTSTRAP_PASSWORD}"
+
+          app_key="$(php artisan key:generate --show)"
+          echo "::add-mask::${app_key}"
+          echo "APP_KEY=${app_key}" >> "${GITHUB_ENV}"
+
+          python3 - <<'PY'
+          import os, secrets, string, subprocess
+
+          alnum = string.ascii_uppercase + string.digits
+          base32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+          pw_alphabet = string.ascii_letters + string.digits + '!@#%_-'
+          db_pw_alphabet = string.ascii_letters + string.digits + '_-'
+
+          bootstrap_rotated_pw = ''.join(secrets.choice(db_pw_alphabet) for _ in range(32))
+          migrator_db_password = ''.join(secrets.choice(db_pw_alphabet) for _ in range(32))
+          app_db_password = ''.join(secrets.choice(db_pw_alphabet) for _ in range(32))
+          admin_pw = ''.join(secrets.choice(pw_alphabet) for _ in range(24))
+          totp_secret = ''.join(secrets.choice(base32) for _ in range(32))
+          recovery_codes = ','.join(
+              ''.join(secrets.choice(alnum) for _ in range(4)) + '-' + ''.join(secrets.choice(alnum) for _ in range(4))
+              for _ in range(10)
+          )
+
+          for val in (
+              bootstrap_rotated_pw,
+              migrator_db_password,
+              app_db_password,
+              admin_pw,
+              totp_secret,
+              recovery_codes,
+          ):
+              print(f"::add-mask::{val}")
+          for code in recovery_codes.split(','):
+              print(f"::add-mask::{code}")
+
+          # Provision dedicated non-superuser migration and runtime roles using
+          # fixed identifiers only and PDO::quote() for generated passwords.
+          # Never prints SQL or credentials; rotates the bootstrap password to a
+          # discarded random value, downgrades bootstrap to NOLOGIN with all
+          # mutable privileged flags cleared, and closes the connection.
+          # Note: PostgreSQL 17 forbids removing SUPERUSER from the initdb
+          # bootstrap role (BOOTSTRAP_SUPERUSERID, OID 10: "The bootstrap
+          # superuser must have the SUPERUSER attribute"), so NOSUPERUSER is
+          # intentionally omitted to avoid failing the provisioning step;
+          # NOLOGIN + discarded password blocks any subsequent login session.
+          provision_php = (
+              "$bootUser = getenv('PG_BOOTSTRAP_USER');"
+              "$bootPass = getenv('PG_BOOTSTRAP_PASSWORD');"
+              "$bootRotPass = getenv('BOOTSTRAP_ROTATED_PASSWORD');"
+              "$migPass = getenv('MIGRATOR_DB_PASSWORD');"
+              "$appPass = getenv('APP_DB_PASSWORD');"
+              "if (!$bootUser || !$bootPass || !$bootRotPass || !$migPass || !$appPass) {"
+              "  fwrite(STDERR, 'Missing DB provisioning inputs.' . PHP_EOL); exit(1);"
+              "}"
+              "$dsn = sprintf('pgsql:host=%s;port=%s;dbname=%s', getenv('DB_HOST'), getenv('DB_PORT'), getenv('DB_DATABASE'));"
+              "$pdo = new PDO($dsn, $bootUser, $bootPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);"
+              "$roleFlags = 'WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD ';"
+              "$pdo->exec('REVOKE ALL ON DATABASE itfss_e2e_ci FROM PUBLIC');"
+              "$pdo->exec('REVOKE ALL ON SCHEMA public FROM PUBLIC');"
+              "$pdo->exec('CREATE ROLE itfss_e2e_migrator ' . $roleFlags . $pdo->quote($migPass));"
+              "$pdo->exec('CREATE ROLE itfss_e2e_user ' . $roleFlags . $pdo->quote($appPass));"
+              "$pdo->exec('ALTER DATABASE itfss_e2e_ci OWNER TO itfss_e2e_migrator');"
+              "$pdo->exec('ALTER SCHEMA public OWNER TO itfss_e2e_migrator');"
+              "$pdo->exec('GRANT CONNECT, TEMP ON DATABASE itfss_e2e_ci TO itfss_e2e_migrator');"
+              "$pdo->exec('GRANT USAGE, CREATE ON SCHEMA public TO itfss_e2e_migrator');"
+              "$pdo->exec('GRANT CONNECT ON DATABASE itfss_e2e_ci TO itfss_e2e_user');"
+              "$pdo->exec('GRANT USAGE ON SCHEMA public TO itfss_e2e_user');"
+              "$pdo->exec('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO itfss_e2e_user');"
+              "$pdo->exec('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO itfss_e2e_user');"
+              "$pdo->exec('ALTER DEFAULT PRIVILEGES FOR ROLE itfss_e2e_migrator IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO itfss_e2e_user');"
+              "$pdo->exec('ALTER DEFAULT PRIVILEGES FOR ROLE itfss_e2e_migrator IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO itfss_e2e_user');"
+              "$pdo->exec('ALTER ROLE itfss_e2e_bootstrap WITH PASSWORD ' . $pdo->quote($bootRotPass));"
+              "$pdo->exec('ALTER ROLE itfss_e2e_bootstrap WITH NOLOGIN NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');"
+              "$pdo = null;"
+          )
+          provision_env = dict(os.environ)
+          provision_env['BOOTSTRAP_ROTATED_PASSWORD'] = bootstrap_rotated_pw
+          provision_env['MIGRATOR_DB_PASSWORD'] = migrator_db_password
+          provision_env['APP_DB_PASSWORD'] = app_db_password
+          subprocess.run(['php', '-r', provision_php], env=provision_env, check=True)
+
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as fh:
+              fh.write(f"DB_PASSWORD={app_db_password}\n")
+              fh.write(f"E2E_DB_MIGRATOR_PASSWORD={migrator_db_password}\n")
+              fh.write(f"E2E_ADMIN_PASSWORD={admin_pw}\n")
+              fh.write(f"E2E_TOTP_SECRET={totp_secret}\n")
+              fh.write(f"E2E_RECOVERY_CODES={recovery_codes}\n")
+          PY
+
+      - name: Run Laravel migrations as dedicated migrator role (itfss_e2e_migrator)
+        working-directory: backend
+        run: |
+          DB_USERNAME=itfss_e2e_migrator DB_PASSWORD="${E2E_DB_MIGRATOR_PASSWORD}" \
+            php artisan migrate --force --no-interaction
+          # Clear migrator credential so seeder, Laravel server, and tests never inherit it.
+          echo "E2E_DB_MIGRATOR_PASSWORD=" >> "${GITHUB_ENV}"
+
+      - name: Seed disposable itfss_e2e_ci database as restricted runtime role (itfss_e2e_user)
+        working-directory: backend
+        run: php artisan db:seed --class=E2ePlaywrightSeeder --force --no-interaction
+
+      - name: Start Laravel E2E server (APP_ENV=e2e)
+        working-directory: backend
+        env:
+          # Linux-only: Laravel's ServeCommand respects PHP_CLI_SERVER_WORKERS
+          # when --no-reload is set, allowing parallel Dashboard V2 API calls
+          # without single-worker head-of-line blocking.
+          PHP_CLI_SERVER_WORKERS: '4'
+        run: |
+          nohup php artisan serve --host=127.0.0.1 --port=8000 --no-reload > "${RUNNER_TEMP}/laravel-e2e.log" 2>&1 &
+          echo "LARAVEL_PID=$!" >> "${GITHUB_ENV}"
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/up >/dev/null; then
+              echo "Laravel ready on 127.0.0.1:8000"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Laravel failed to start within 30s"
+          exit 1
+
+      - name: Install frontend dependencies and Playwright Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright project (${{ matrix.suite }})
+        working-directory: frontend
+        run: npx playwright test --project="${{ matrix.suite }}"
+
+      - name: Upload sanitized JUnit report on failure only
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-junit-${{ matrix.suite }}
+          path: frontend/test-results/junit.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Clean up auth state, test outputs, and stop background server
+        if: always()
+        run: |
+          rm -rf frontend/e2e/.auth frontend/test-results "${RUNNER_TEMP}/laravel-e2e.log"
+          if [ -n "${LARAVEL_PID:-}" ]; then
+            kill "${LARAVEL_PID}" 2>/dev/null || true
+          fi

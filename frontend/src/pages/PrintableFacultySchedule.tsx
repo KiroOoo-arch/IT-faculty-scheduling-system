@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useAuth, API_BASE_URL } from '../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../context/auth'
 import { formatTime12h, formatTimeRange } from '../utils/time'
 import PrintLetterhead from '../components/PrintLetterhead'
 import {
@@ -50,7 +50,7 @@ export default function PrintableFacultySchedule() {
   useEffect(() => {
     if (!facultyId) return
 
-    fetch(`${API_BASE_URL}/reports/faculty/${facultyId}/schedule`, {
+    apiFetch(`${API_BASE_URL}/reports/faculty/${facultyId}/schedule`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     })
       .then((r) => {

@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -17,16 +18,17 @@ use Tests\TestCase;
  */
 class SectionDepartmentResolutionTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private function createAdmin(): User
     {
-        return User::create([
+        return $this->enrollInMfa(User::create([
             'name' => 'Test Admin',
             'email' => 'admin@example.com',
             'password' => Hash::make('TestAdmin#Strong2026!'),
             'role' => 'admin',
-        ]);
+        ]));
     }
 
     /** @return array<string, mixed> */

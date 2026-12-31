@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { useAuth, API_BASE_URL } from '../../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../../context/auth'
 import { formatTimeRange } from '../../utils/time'
 import { classificationOf } from '../../constants/subjectClassification'
 
@@ -88,7 +88,7 @@ export default function SectionsPage() {
   const fetchSections = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch(`${API_BASE_URL}/sections`, { headers: headers() })
+      const res = await apiFetch(`${API_BASE_URL}/sections`, { headers: headers() })
       const data = await res.json()
       setSections(Array.isArray(data) ? data : [])
     } catch {
@@ -114,7 +114,7 @@ export default function SectionsPage() {
     setSubjectsError('')
 
     try {
-      const res = await fetch(`${API_BASE_URL}/subjects?department_id=${departmentValue}`, {
+      const res = await apiFetch(`${API_BASE_URL}/subjects?department_id=${departmentValue}`, {
         headers: headers(),
       })
 
@@ -139,7 +139,7 @@ export default function SectionsPage() {
   /** The owning-department vocabulary. Read-only: departments are data, not a screen. */
   const fetchDepartments = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/departments`, { headers: headers() })
+      const res = await apiFetch(`${API_BASE_URL}/departments`, { headers: headers() })
       const data = await res.json()
       setDepartments(Array.isArray(data) ? data : [])
     } catch { /* ignore */ }
@@ -287,7 +287,7 @@ export default function SectionsPage() {
     const url = editing ? `${API_BASE_URL}/sections/${editing}` : `${API_BASE_URL}/sections`
     const method = editing ? 'PUT' : 'POST'
 
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: headers(),
       body: JSON.stringify(body),
@@ -322,7 +322,7 @@ export default function SectionsPage() {
 
   async function handleDelete(id: number) {
     if (!confirm('Delete this section? All of its schedules and schedule sessions will also be removed.')) return
-    let res = await fetch(`${API_BASE_URL}/sections/${id}`, {
+    let res = await apiFetch(`${API_BASE_URL}/sections/${id}`, {
       method: 'DELETE',
       headers: headers(),
     })
@@ -331,7 +331,7 @@ export default function SectionsPage() {
     if (res.status === 409) {
       const data = await res.json()
       if (!confirm(`${data.message}\n\nDelete anyway?`)) return
-      res = await fetch(`${API_BASE_URL}/sections/${id}?force=1`, {
+      res = await apiFetch(`${API_BASE_URL}/sections/${id}?force=1`, {
         method: 'DELETE',
         headers: headers(),
       })

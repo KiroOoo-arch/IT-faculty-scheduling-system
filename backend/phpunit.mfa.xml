@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Isolated SQLite in-memory PHPUnit configuration for Track A MFA integration
+    and regression verification. Pins both <env> and <server> to SQLite :memory:
+    and disables ITFSS_DEMO_MODE so PostgreSQL is never contacted.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true">
+    <groups>
+        <exclude>
+            <group>pgsql-only</group>
+            <group>db-check-constraints</group>
+        </exclude>
+    </groups>
+    <testsuites>
+        <testsuite name="MFA">
+            <file>tests/Feature/MfaTest.php</file>
+            <file>tests/Feature/MfaTotpReplayProtectionTest.php</file>
+            <file>tests/Feature/AccountThrottleTest.php</file>
+            <file>tests/Feature/MfaChallengeKeyTest.php</file>
+            <file>tests/Feature/SecurityAuditLogTest.php</file>
+            <file>tests/Feature/TokenRevocationPolicyTest.php</file>
+            <file>tests/Feature/SanctumStatefulPreparationTest.php</file>
+            <file>tests/Feature/AuthLoginTest.php</file>
+            <file>tests/Feature/AuthLogoutTokenRevocationTest.php</file>
+            <file>tests/Feature/UserPasswordReauthenticationTest.php</file>
+            <file>tests/Feature/UserMfaChallengeInvalidationTest.php</file>
+            <file>tests/Feature/MfaLifecycleChallengeInvalidationTest.php</file>
+            <file>tests/Feature/UserReauthenticationThrottleTest.php</file>
+            <file>tests/Feature/RecoveryCodeRegenerationAtomicityTest.php</file>
+            <file>tests/Feature/StatefulCsrfFlowTest.php</file>
+            <file>tests/Feature/SanctumTokenLifetimeTest.php</file>
+            <file>tests/Unit/AccountThrottleKeyTest.php</file>
+            <file>tests/Unit/SecurityAuditLogUnitTest.php</file>
+            <file>tests/Unit/UserSerializationSafetyTest.php</file>
+        </testsuite>
+        <testsuite name="TrackARegression">
+            <file>tests/Unit/DemoDatabaseTargetGuardTest.php</file>
+            <file>tests/Feature/DemoDatabaseGuardMiddlewareTest.php</file>
+            <file>tests/Feature/DemoAdminBootstrapCommandTest.php</file>
+            <file>tests/Feature/BitElecDemoPlaceholderSeederTest.php</file>
+            <file>tests/Feature/SectionDepartmentResolutionTest.php</file>
+            <file>tests/Feature/FacultyScheduleReportTest.php</file>
+            <file>tests/Feature/FacultyWorkloadReportTest.php</file>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <env name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="DB_CONNECTION" value="sqlite" force="true"/>
+        <env name="DB_DATABASE" value=":memory:" force="true"/>
+        <env name="DB_HOST" value="" force="true"/>
+        <env name="DB_PORT" value="" force="true"/>
+        <env name="DB_USERNAME" value="" force="true"/>
+        <env name="DB_PASSWORD" value="" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="DATABASE_URL" value="" force="true"/>
+        <env name="ITFSS_DEMO_MODE" value="false" force="true"/>
+        <env name="ITFSS_DEMO_EXPECTED_DB" value="" force="true"/>
+        <env name="ITFSS_DEMO_EXPECTED_USER" value="" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="AI_ENGINE_AUTH_TOKEN" value="phpunit-test-only-ai-engine-token" force="true"/>
+        <server name="APP_ENV" value="testing" force="true"/>
+        <server name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <server name="CACHE_STORE" value="array" force="true"/>
+        <server name="DB_CONNECTION" value="sqlite" force="true"/>
+        <server name="DB_DATABASE" value=":memory:" force="true"/>
+        <server name="DB_HOST" value="" force="true"/>
+        <server name="DB_PORT" value="" force="true"/>
+        <server name="DB_USERNAME" value="" force="true"/>
+        <server name="DB_PASSWORD" value="" force="true"/>
+        <server name="DB_URL" value="" force="true"/>
+        <server name="DATABASE_URL" value="" force="true"/>
+        <server name="ITFSS_DEMO_MODE" value="false" force="true"/>
+        <server name="ITFSS_DEMO_EXPECTED_DB" value="" force="true"/>
+        <server name="ITFSS_DEMO_EXPECTED_USER" value="" force="true"/>
+        <server name="MAIL_MAILER" value="array" force="true"/>
+        <server name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <server name="SESSION_DRIVER" value="array" force="true"/>
+        <server name="AI_ENGINE_AUTH_TOKEN" value="phpunit-test-only-ai-engine-token" force="true"/>
+    </php>
+</phpunit>

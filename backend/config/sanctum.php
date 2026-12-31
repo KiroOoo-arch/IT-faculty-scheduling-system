@@ -18,12 +18,25 @@ return [
     |
     */
 
-    'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
-        '%s%s',
-        'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1',
-        Sanctum::currentApplicationUrlWithPort(),
-        // Sanctum::currentRequestHost(),
-    ))),
+    'stateful' => (function (): array {
+        $applicationUrl = (string) config('app.url');
+        $applicationHost = parse_url($applicationUrl, PHP_URL_HOST) ?: 'localhost';
+        $applicationPort = parse_url($applicationUrl, PHP_URL_PORT);
+
+        return array_values(array_unique(array_filter(array_merge(
+            explode(',', (string) env(
+                'SANCTUM_STATEFUL_DOMAINS',
+                'localhost,localhost:3000,localhost:5173,127.0.0.1,127.0.0.1:5173,127.0.0.1:8000,::1',
+            )),
+            // The application's own host always belongs here, even when the
+            // environment overrides the list: a first-party sign-in served from
+            // the API origin must still be stateful.
+            [
+                Sanctum::currentApplicationUrlWithPort(),
+                $applicationPort ? $applicationHost.':'.$applicationPort : $applicationHost,
+            ],
+        ))));
+    })(),
 
     /*
     |--------------------------------------------------------------------------
@@ -50,7 +63,7 @@ return [
     |
     */
 
-    'expiration' => null,
+    'expiration' => env('SANCTUM_EXPIRATION', 1440),
 
     /*
     |--------------------------------------------------------------------------

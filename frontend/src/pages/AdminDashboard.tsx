@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { NavLink } from 'react-router-dom'
-import { useAuth, API_BASE_URL } from '../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../context/auth'
 import { formatTimeRange } from '../utils/time'
 import { SYSTEM_NAME, SYSTEM_ORG } from '../constants/system'
 import DashboardFooter from '../components/DashboardFooter'
@@ -136,7 +136,7 @@ export default function AdminDashboard() {
       if (selectedStatus) {
         url += `&status=${selectedStatus}`
       }
-      const response = await fetch(url, { headers: headers() })
+      const response = await apiFetch(url, { headers: headers() })
       if (response.ok) {
         const data = await response.json()
         setSchedules(Array.isArray(data) ? data : [])
@@ -156,9 +156,9 @@ export default function AdminDashboard() {
     async function fetchData() {
       try {
         const [facRes, secRes, roomRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/faculties`, { headers: headers() }),
-          fetch(`${API_BASE_URL}/sections`, { headers: headers() }),
-          fetch(`${API_BASE_URL}/rooms`, { headers: headers() }),
+          apiFetch(`${API_BASE_URL}/faculties`, { headers: headers() }),
+          apiFetch(`${API_BASE_URL}/sections`, { headers: headers() }),
+          apiFetch(`${API_BASE_URL}/rooms`, { headers: headers() }),
         ])
         if (facRes.ok) {
           const data = await facRes.json()
@@ -220,7 +220,7 @@ export default function AdminDashboard() {
     setGenerating(true)
     setGenerateResult('')
     try {
-      const response = await fetch(`${API_BASE_URL}/schedules/generate/${selectedSectionId}`, {
+      const response = await apiFetch(`${API_BASE_URL}/schedules/generate/${selectedSectionId}`, {
         method: 'POST', headers: headers(),
       })
       const data = await response.json()
@@ -236,7 +236,7 @@ export default function AdminDashboard() {
 
   async function handleApprove(scheduleId: number) {
     try {
-      const response = await fetch(`${API_BASE_URL}/schedules/${scheduleId}/approve`, {
+      const response = await apiFetch(`${API_BASE_URL}/schedules/${scheduleId}/approve`, {
         method: 'PATCH', headers: headers(),
       })
       const data = await response.json()
@@ -249,7 +249,7 @@ export default function AdminDashboard() {
 
   async function handlePublish(scheduleId: number) {
     try {
-      const response = await fetch(`${API_BASE_URL}/schedules/${scheduleId}/publish`, {
+      const response = await apiFetch(`${API_BASE_URL}/schedules/${scheduleId}/publish`, {
         method: 'PATCH', headers: headers(),
       })
       const data = await response.json()
@@ -264,7 +264,7 @@ export default function AdminDashboard() {
   async function handleUnpublish(scheduleId: number) {
     if (!confirm('Unpublish this schedule? It will revert to draft for editing.')) return
     try {
-      const response = await fetch(`${API_BASE_URL}/schedules/${scheduleId}/unpublish`, {
+      const response = await apiFetch(`${API_BASE_URL}/schedules/${scheduleId}/unpublish`, {
         method: 'PATCH', headers: headers(),
       })
       const data = await response.json()
@@ -283,7 +283,7 @@ export default function AdminDashboard() {
   async function confirmDelete() {
     if (!deleteTargetId) return
     try {
-      const response = await fetch(`${API_BASE_URL}/schedules/${deleteTargetId}`, {
+      const response = await apiFetch(`${API_BASE_URL}/schedules/${deleteTargetId}`, {
         method: 'DELETE', headers: headers(),
       })
       if (!response.ok) {
@@ -314,7 +314,7 @@ export default function AdminDashboard() {
     setEditSaving(true)
     setEditError('')
     try {
-      const response = await fetch(`${API_BASE_URL}/schedules/sessions/${editingSession.id}`, {
+      const response = await apiFetch(`${API_BASE_URL}/schedules/sessions/${editingSession.id}`, {
         method: 'PUT',
         headers: headers(),
         body: JSON.stringify({
@@ -616,6 +616,21 @@ export default function AdminDashboard() {
               <line x1="18" y1="20" x2="18" y2="10" />
               <line x1="12" y1="20" x2="12" y2="4" />
               <line x1="6" y1="20" x2="6" y2="14" />
+            </svg>
+          ),
+        },
+      ],
+    },
+    {
+      label: 'Account',
+      items: [
+        {
+          to: '/mfa/settings',
+          label: 'Security',
+          end: false,
+          icon: (
+            <svg className="h-4.5 w-4.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             </svg>
           ),
         },

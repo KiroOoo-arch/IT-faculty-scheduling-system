@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { API_BASE_URL, useAuth } from '../../context/auth'
+import { API_BASE_URL, useAuth, apiFetch } from '../../context/auth'
 
 /** The multi-session editor: a subject's meetings, one row each.
  * 
@@ -170,10 +170,10 @@ export default function ScheduleSessionEditor() {
     if (!scheduleId) throw new Error('No schedule was selected.')
 
     const [scheduleRes, sessionRes, facultyRes, roomRes] = await Promise.all([
-      fetch(`${API_BASE_URL}/schedules/${scheduleId}`, { headers }),
-      fetch(`${API_BASE_URL}/schedules/${scheduleId}/sessions`, { headers }),
-      fetch(`${API_BASE_URL}/faculties`, { headers }),
-      fetch(`${API_BASE_URL}/rooms`, { headers }),
+      apiFetch(`${API_BASE_URL}/schedules/${scheduleId}`, { headers }),
+      apiFetch(`${API_BASE_URL}/schedules/${scheduleId}/sessions`, { headers }),
+      apiFetch(`${API_BASE_URL}/faculties`, { headers }),
+      apiFetch(`${API_BASE_URL}/rooms`, { headers }),
     ])
 
     if (!sessionRes.ok) {
@@ -383,7 +383,7 @@ export default function ScheduleSessionEditor() {
   }
 
   async function send(method: string, path: string, body: unknown) {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
+    const response = await apiFetch(`${API_BASE_URL}${path}`, {
       method,
       headers,
       body: JSON.stringify(body),

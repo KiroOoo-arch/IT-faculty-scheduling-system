@@ -17,6 +17,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // auth:sanctum, admin middleware, or any controller can touch the DB.
         $middleware->prepend(\App\Http\Middleware\EnforceDemoDatabaseTarget::class);
 
+        // First-party SPA support: requests whose Origin matches a configured
+        // stateful domain get the cookie/session stack, so a completed MFA
+        // challenge can establish a browser session and not only a bearer
+        // token. Bearer-token clients are unaffected.
+        $middleware->statefulApi();
+
         $middleware->alias([
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
         ]);

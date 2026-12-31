@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { SYSTEM_NAME, SYSTEM_ORG } from '../constants/system'
 import { useAuth } from '../context/auth'
+import type { MfaError } from '../context/AuthProvider'
 
 /*
  * The sign-in page, built around the college's own colours.
@@ -182,18 +183,57 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const { login } = useAuth()
+  const [code, setCode] = useState('')
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false)
+  const [retryAfter, setRetryAfter] = useState<number | null>(null)
+  const { login, verifyMfa, status, cancelChallenge } = useAuth()
   const navigate = useNavigate()
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault()
     setError('')
+    setRetryAfter(null)
     setLoading(true)
     try {
-      await login(email, password)
-      navigate('/dashboard')
+      const outcome = await login(email, password)
+
+      if (outcome.kind === 'restricted') {
+        // The token this session holds is accepted only for enrolment.
+        navigate('/mfa/enroll', { replace: true })
+        return
+      }
+
+      if (outcome.kind === 'authenticated') {
+        navigate('/dashboard')
+        return
+      }
+
+      // A challenge: no token exists yet, so stay on this page for the code.
+      setCode('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function handleVerify(e: React.FormEvent) {
+    e.preventDefault()
+    setError('')
+    setRetryAfter(null)
+    setLoading(true)
+    try {
+      await verifyMfa(code.trim(), useRecoveryCode)
+      navigate('/dashboard')
+    } catch (err) {
+      const mfa = err as MfaError
+      setError(mfa instanceof Error ? mfa.message : 'Verification failed')
+      // Only a header the server actually sent becomes a retry hint.
+      setRetryAfter(typeof mfa.retryAfter === 'number' ? mfa.retryAfter : null)
+      if (mfa.challengeEnded) {
+        setCode('')
+        setUseRecoveryCode(false)
+      }
     } finally {
       setLoading(false)
     }
@@ -246,9 +286,98 @@ export default function LoginPage() {
             <div className="login-card-accent" />
 
             <div className="px-7 py-8">
+              {status === 'challengePending' ? (
+                <>
+                  <h1 className="text-xl font-bold text-slate-800">Two-step verification</h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Enter the code from your authenticator app to finish signing in.
+                  </p>
+
+                  <form onSubmit={handleVerify} className="mt-7 space-y-5">
+                    <div>
+                      <label htmlFor="login-mfa-code" className="mb-1.5 block text-sm font-medium text-slate-700">
+                        {useRecoveryCode ? 'Recovery code' : 'Authentication code'}
+                      </label>
+                      <input
+                        id="login-mfa-code"
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        inputMode={useRecoveryCode ? 'text' : 'numeric'}
+                        autoComplete="one-time-code"
+                        maxLength={useRecoveryCode ? 9 : 6}
+                        autoFocus
+                        required
+                        disabled={loading}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={error ? 'login-mfa-error' : undefined}
+                        className={`${fieldClass} px-3 font-mono tracking-widest`}
+                        placeholder={useRecoveryCode ? 'ABCD-EFGH' : '123456'}
+                      />
+                    </div>
+
+                    {error && (
+                      <p
+                        id="login-mfa-error"
+                        role="alert"
+                        className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"
+                      >
+                        <AlertIcon className="mt-0.5 h-4 w-4 flex-none" />
+                        <span>
+                          {error}
+                          {retryAfter !== null && ` Try again in ${retryAfter} seconds.`}
+                        </span>
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={loading || code.trim() === ''}
+                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0a2f9c] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#08257d] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#0a2f9c]/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {loading ? (
+                        <>
+                          <SpinnerIcon className="h-4 w-4 animate-spin" />
+                          Verifying…
+                        </>
+                      ) : (
+                        'Verify and sign in'
+                      )}
+                    </button>
+
+                    <div className="flex items-center justify-between text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUseRecoveryCode((current) => !current)
+                          setCode('')
+                          setError('')
+                          setRetryAfter(null)
+                        }}
+                        className="font-semibold text-[#0a2f9c] hover:underline"
+                      >
+                        {useRecoveryCode ? 'Use an authenticator code' : 'Use a recovery code'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          cancelChallenge()
+                          setCode('')
+                          setError('')
+                          setRetryAfter(null)
+                          setUseRecoveryCode(false)
+                        }}
+                        className="text-slate-500 hover:underline"
+                      >
+                        Start over
+                      </button>
+                    </div>
+                  </form>
+                </>
+              ) : (
+                <>
               <h1 className="text-xl font-bold text-slate-800">Sign in to your account</h1>
               <p className="mt-1 text-sm text-slate-500">
-                Faculty and administrator access only.
+                Department Head and administrator access only.
               </p>
 
               <form onSubmit={handleLogin} className="mt-7 space-y-5">
@@ -348,6 +477,8 @@ export default function LoginPage() {
                   )}
                 </button>
               </form>
+                </>
+              )}
             </div>
           </div>
 

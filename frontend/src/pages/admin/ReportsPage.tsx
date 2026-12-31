@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { useAuth, API_BASE_URL } from '../../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../../context/auth'
 
 type FacultyWorkload = {
   faculty_id: number
@@ -82,11 +82,11 @@ async function fetchReportsData(
   signal: AbortSignal,
 ): Promise<ReportsFetchResult> {
   const [statusRes, facRes, roomRes, secRes, conRes] = await Promise.all([
-    fetch(`${API_BASE_URL}/reports/schedule-status`, { headers: authHeaders, signal }),
-    fetch(`${API_BASE_URL}/reports/faculty-workload`, { headers: authHeaders, signal }),
-    fetch(`${API_BASE_URL}/reports/room-utilization`, { headers: authHeaders, signal }),
-    fetch(`${API_BASE_URL}/reports/section-summary`, { headers: authHeaders, signal }),
-    fetch(`${API_BASE_URL}/reports/conflicts`, { headers: authHeaders, signal }),
+    apiFetch(`${API_BASE_URL}/reports/schedule-status`, { headers: authHeaders, signal }),
+    apiFetch(`${API_BASE_URL}/reports/faculty-workload`, { headers: authHeaders, signal }),
+    apiFetch(`${API_BASE_URL}/reports/room-utilization`, { headers: authHeaders, signal }),
+    apiFetch(`${API_BASE_URL}/reports/section-summary`, { headers: authHeaders, signal }),
+    apiFetch(`${API_BASE_URL}/reports/conflicts`, { headers: authHeaders, signal }),
   ])
 
   // A non-OK response is a failure, not an empty dataset. Collect every
@@ -250,7 +250,7 @@ export default function ReportsPage() {
   async function clearGenerationLogs() {
     if (!confirm('Delete the entire schedule generation history? This cannot be undone.')) return
     try {
-      const res = await fetch(`${API_BASE_URL}/reports/conflicts`, {
+      const res = await apiFetch(`${API_BASE_URL}/reports/conflicts`, {
         method: 'DELETE',
         headers: headers(),
       })

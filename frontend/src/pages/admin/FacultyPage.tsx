@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { useAuth, API_BASE_URL } from '../../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../../context/auth'
 
 type Subject = {
   id: number
@@ -62,7 +62,7 @@ export default function FacultyPage() {
   const fetchFaculties = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch(`${API_BASE_URL}/faculties`, { headers: headers() })
+      const res = await apiFetch(`${API_BASE_URL}/faculties`, { headers: headers() })
       const data = await res.json()
       setFaculties(Array.isArray(data) ? data : [])
     } catch {
@@ -75,7 +75,7 @@ export default function FacultyPage() {
   const fetchSubjects = useCallback(async () => {
     setSubjectsError('')
     try {
-      const res = await fetch(`${API_BASE_URL}/subjects`, { headers: headers() })
+      const res = await apiFetch(`${API_BASE_URL}/subjects`, { headers: headers() })
 
       // The endpoint answers a failure with a JSON error object; without this
       // check it would be read as "no subjects" and the picker would look
@@ -104,7 +104,7 @@ export default function FacultyPage() {
 
   async function fetchAvailability(facultyId: number) {
     try {
-      const res = await fetch(`${API_BASE_URL}/faculties/${facultyId}/availability`, { headers: headers() })
+      const res = await apiFetch(`${API_BASE_URL}/faculties/${facultyId}/availability`, { headers: headers() })
       if (res.ok) {
         const data = await res.json()
         const rows: Availability[] = Array.isArray(data) ? data : []
@@ -144,7 +144,7 @@ export default function FacultyPage() {
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault()
     setError('')
-    const res = await fetch(`${API_BASE_URL}/faculties`, {
+    const res = await apiFetch(`${API_BASE_URL}/faculties`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify(form),
@@ -163,7 +163,7 @@ export default function FacultyPage() {
     if (!editing) return
     setError('')
 
-    const res = await fetch(`${API_BASE_URL}/faculties/${editing}`, {
+    const res = await apiFetch(`${API_BASE_URL}/faculties/${editing}`, {
       method: 'PUT',
       headers: headers(),
       body: JSON.stringify(editForm),
@@ -174,7 +174,7 @@ export default function FacultyPage() {
       return
     }
 
-    const subRes = await fetch(`${API_BASE_URL}/faculties/${editing}/subjects`, {
+    const subRes = await apiFetch(`${API_BASE_URL}/faculties/${editing}/subjects`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ subject_ids: selectedSubjectIds }),
@@ -186,7 +186,7 @@ export default function FacultyPage() {
     }
 
     // Save availability
-    const availRes = await fetch(`${API_BASE_URL}/faculties/${editing}/availability`, {
+    const availRes = await apiFetch(`${API_BASE_URL}/faculties/${editing}/availability`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ availability }),
@@ -205,7 +205,7 @@ export default function FacultyPage() {
 
   async function handleDelete(id: number) {
     if (!confirm('Delete this faculty member? Their qualifications, availability, and schedule sessions will also be removed.')) return
-    let res = await fetch(`${API_BASE_URL}/faculties/${id}`, {
+    let res = await apiFetch(`${API_BASE_URL}/faculties/${id}`, {
       method: 'DELETE',
       headers: headers(),
     })
@@ -214,7 +214,7 @@ export default function FacultyPage() {
     if (res.status === 409) {
       const data = await res.json()
       if (!confirm(`${data.message}\n\nDelete anyway?`)) return
-      res = await fetch(`${API_BASE_URL}/faculties/${id}?force=1`, {
+      res = await apiFetch(`${API_BASE_URL}/faculties/${id}?force=1`, {
         method: 'DELETE',
         headers: headers(),
       })
