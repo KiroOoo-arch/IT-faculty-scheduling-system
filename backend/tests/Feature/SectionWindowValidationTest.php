@@ -6,6 +6,7 @@ use App\Models\Section;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -19,6 +20,7 @@ use Tests\TestCase;
  */
 class SectionWindowValidationTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -28,12 +30,12 @@ class SectionWindowValidationTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->section = Section::create([
             'name' => 'BSIT 1A',

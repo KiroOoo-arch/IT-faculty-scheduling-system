@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -25,6 +26,7 @@ use Tests\TestCase;
  */
 class SubjectClassificationTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     /**
@@ -57,12 +59,12 @@ class SubjectClassificationTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->it = Department::create(['code' => 'BIT', 'name' => 'Industrial Technology']);
         $this->electronics = Department::create(['code' => 'ELEC', 'name' => 'BindTech Electronics']);

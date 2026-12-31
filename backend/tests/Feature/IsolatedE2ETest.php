@@ -37,6 +37,11 @@ class IsolatedE2ETest extends TestCase
         // so admin user changes are undone when the test method completes.
         $this->admin = \App\Models\User::firstOrCreate(
             ['email' => 'admin@scheduling.test'],
+            [
+                'name' => 'Department Head',
+                'password' => \Illuminate\Support\Facades\Hash::make('secret'),
+                'role' => 'admin',
+            ],
         );
 
         $this->admin->name = 'Department Head';

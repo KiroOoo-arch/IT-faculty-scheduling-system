@@ -14,6 +14,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -43,6 +44,7 @@ use Tests\TestCase;
  */
 class ScheduleGenerationConflictTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -57,12 +59,17 @@ class ScheduleGenerationConflictTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        config([
+            'scheduling.ai_engine.url' => 'http://127.0.0.1:8001',
+            'scheduling.ai_engine.token' => 'test-ai-engine-bearer-placeholder',
+        ]);
+
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->subject = Subject::create([
             'code' => 'PROG1',

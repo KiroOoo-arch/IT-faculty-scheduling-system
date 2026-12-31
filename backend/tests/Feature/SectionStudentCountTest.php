@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -20,6 +21,7 @@ use Tests\TestCase;
  */
 class SectionStudentCountTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -28,12 +30,17 @@ class SectionStudentCountTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        config([
+            'scheduling.ai_engine.url' => 'http://127.0.0.1:8001',
+            'scheduling.ai_engine.token' => 'test-ai-engine-bearer-placeholder',
+        ]);
+
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
     }
 
     private function payload(array $overrides = []): array

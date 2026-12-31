@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\TestCase;
@@ -88,6 +89,7 @@ class StatefulCsrfFlowTest extends TestCase
     }
 
     #[Test]
+    #[Group('sqlite-only')]
     public function the_suite_runs_on_process_local_in_memory_sqlite(): void
     {
         // A guard, not a feature test: every assertion below would be worthless

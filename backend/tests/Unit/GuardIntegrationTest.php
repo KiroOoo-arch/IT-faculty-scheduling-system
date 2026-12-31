@@ -42,7 +42,7 @@ class GuardIntegrationTest extends TestCase
 
         $this->server = [
             'DB_CONNECTION' => 'pgsql',
-            'DB_DATABASE'   => 'scheduling_system_testing_isolated',
+            'DB_DATABASE'   => 'scheduling_system_testing',
             'DB_URL'        => '',
         ];
         $this->env = [];
@@ -78,13 +78,13 @@ class GuardIntegrationTest extends TestCase
     {
         $result = \DatabaseTargetGuard::verdict(
             'pgsql',
-            'scheduling_system_testing_isolated',
+            'scheduling_system_testing',
             self::noDdlProbe(),
             requireDdl: false
         );
 
         $this->assertTrue($result['ok']);
-        $this->assertSame('scheduling_system_testing_isolated', $result['identity']);
+        $this->assertSame('scheduling_system_testing', $result['identity']);
         $this->assertTrue($result['probed']);
     }
 
@@ -92,13 +92,13 @@ class GuardIntegrationTest extends TestCase
     {
         $result = \DatabaseTargetGuard::verdict(
             'pgsql',
-            'scheduling_system_testing_isolated',
+            'scheduling_system_testing',
             self::okProbe(),
             requireDdl: true
         );
 
         $this->assertTrue($result['ok']);
-        $this->assertSame('scheduling_system_testing_isolated', $result['identity']);
+        $this->assertSame('scheduling_system_testing', $result['identity']);
         $this->assertTrue($result['probed']);
     }
 
@@ -106,7 +106,7 @@ class GuardIntegrationTest extends TestCase
     {
         $result = \DatabaseTargetGuard::verdict(
             'pgsql',
-            'scheduling_system_testing_isolated',
+            'scheduling_system_testing',
             self::noDdlProbe(),
             requireDdl: true
         );
@@ -191,7 +191,7 @@ class GuardIntegrationTest extends TestCase
     {
         $result = \DatabaseTargetGuard::verdict(
             'mysql',
-            'scheduling_system_testing_isolated',
+            'scheduling_system_testing',
             self::okProbe(),
             requireDdl: true
         );

@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 use ReflectionClass;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -30,6 +31,7 @@ use Tests\TestCase;
  */
 class SectionSubjectUniquenessTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     // -----------------------------------------------------------------------
@@ -209,6 +211,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
 
         $token = $admin->createToken('test')->plainTextToken;
 
@@ -237,6 +240,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
 
         $token = $admin->createToken('test')->plainTextToken;
 
@@ -615,6 +619,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
         $token = $admin->createToken('test')->plainTextToken;
 
         $subjectId = Subject::first()->id;
@@ -674,6 +679,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
         $token = $admin->createToken('test')->plainTextToken;
 
         // Create a section with a department so subject ownership checks pass.

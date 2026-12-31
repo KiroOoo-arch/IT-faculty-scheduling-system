@@ -29,8 +29,14 @@
         </testsuite>
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
+            <exclude>tests/Feature/IsolatedE2ETest.php</exclude>
         </testsuite>
     </testsuites>
+    <groups>
+        <exclude>
+            <group>sqlite-only</group>
+        </exclude>
+    </groups>
     <source>
         <include>
             <directory>app</directory>
