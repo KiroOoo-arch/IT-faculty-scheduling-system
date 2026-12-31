@@ -187,6 +187,8 @@ jobs:
             ".dockerignore"
             "docker/backend/Dockerfile"
             "docker/backend/entrypoint.sh"
+            "docker/postgres/01-provision-roles.sh"
+            "docker/postgres/tighten-engine-grants.sh"
             "docker/ai-engine/Dockerfile"
             "docker/frontend/Dockerfile"
             "docker/caddy/Caddyfile"
@@ -246,8 +248,17 @@ jobs:
           APP_DOMAIN: ci-placeholder.example.invalid
           APP_KEY: ci-placeholder-app-key
           DB_DATABASE: ci_placeholder_db
-          DB_USERNAME: ci_placeholder_user
-          DB_PASSWORD: ci-placeholder-db-password
+          DB_BOOTSTRAP_USERNAME: ci_placeholder_bootstrap
+          DB_BOOTSTRAP_PASSWORD: ci-placeholder-bootstrap-password
+          DB_MIGRATOR_USERNAME: ci_placeholder_migrator
+          DB_MIGRATOR_PASSWORD: ci-placeholder-migrator-password
+          DB_API_USERNAME: ci_placeholder_api
+          DB_API_PASSWORD: ci-placeholder-api-password
+          DB_ENGINE_USERNAME: ci_placeholder_engine
+          DB_ENGINE_PASSWORD: ci-placeholder-engine-password
+          INGRESS_SUBNET: 172.30.10.0/29
+          CADDY_INGRESS_IP: 172.30.10.2
+          TRUSTED_PROXIES: 172.30.10.2
           AI_ENGINE_AUTH_TOKEN: ci-placeholder-engine-token
           TLS_CA_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/ca.crt
           ENGINE_TLS_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.crt
@@ -262,8 +273,17 @@ jobs:
           APP_DOMAIN: ci-placeholder.example.invalid
           APP_KEY: ci-placeholder-app-key
           DB_DATABASE: ci_placeholder_db
-          DB_USERNAME: ci_placeholder_user
-          DB_PASSWORD: ci-placeholder-db-password
+          DB_BOOTSTRAP_USERNAME: ci_placeholder_bootstrap
+          DB_BOOTSTRAP_PASSWORD: ci-placeholder-bootstrap-password
+          DB_MIGRATOR_USERNAME: ci_placeholder_migrator
+          DB_MIGRATOR_PASSWORD: ci-placeholder-migrator-password
+          DB_API_USERNAME: ci_placeholder_api
+          DB_API_PASSWORD: ci-placeholder-api-password
+          DB_ENGINE_USERNAME: ci_placeholder_engine
+          DB_ENGINE_PASSWORD: ci-placeholder-engine-password
+          INGRESS_SUBNET: 172.30.10.0/29
+          CADDY_INGRESS_IP: 172.30.10.2
+          TRUSTED_PROXIES: 172.30.10.2
           AI_ENGINE_AUTH_TOKEN: ci-placeholder-engine-token
           TLS_CA_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/ca.crt
           ENGINE_TLS_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.crt
@@ -276,8 +296,17 @@ jobs:
           APP_DOMAIN: ci-placeholder.example.invalid
           APP_KEY: ci-placeholder-app-key
           DB_DATABASE: ci_placeholder_db
-          DB_USERNAME: ci_placeholder_user
-          DB_PASSWORD: ci-placeholder-db-password
+          DB_BOOTSTRAP_USERNAME: ci_placeholder_bootstrap
+          DB_BOOTSTRAP_PASSWORD: ci-placeholder-bootstrap-password
+          DB_MIGRATOR_USERNAME: ci_placeholder_migrator
+          DB_MIGRATOR_PASSWORD: ci-placeholder-migrator-password
+          DB_API_USERNAME: ci_placeholder_api
+          DB_API_PASSWORD: ci-placeholder-api-password
+          DB_ENGINE_USERNAME: ci_placeholder_engine
+          DB_ENGINE_PASSWORD: ci-placeholder-engine-password
+          INGRESS_SUBNET: 172.30.10.0/29
+          CADDY_INGRESS_IP: 172.30.10.2
+          TRUSTED_PROXIES: 172.30.10.2
           AI_ENGINE_AUTH_TOKEN: ci-placeholder-engine-token
           TLS_CA_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/ca.crt
           ENGINE_TLS_CERT_PATH: ${{ runner.temp }}/itfss-ci-tls/engine.crt

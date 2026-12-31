@@ -30,8 +30,9 @@ USER appuser
 
 EXPOSE 8001
 
-# Verify HTTPS liveness against the mounted internal CA without disabling TLS.
+# Verify HTTPS /health returns {"status":"ok","database":"connected"} using the
+# mounted internal CA without disabling TLS verification.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import os, ssl, urllib.request; ctx = ssl.create_default_context(cafile=os.environ.get('TLS_CA_CERT_FILE', '/etc/ssl/certs/itfss-internal-ca.crt')); urllib.request.urlopen('https://engine:8001/health', context=ctx, timeout=4)"
+    CMD python -c "import json, os, ssl, sys, urllib.request; ctx = ssl.create_default_context(cafile=os.environ.get('TLS_CA_CERT_FILE', '/etc/ssl/certs/itfss-internal-ca.crt')); data = json.loads(urllib.request.urlopen('https://engine:8001/health', context=ctx, timeout=4).read()); sys.exit(0 if data.get('status') == 'ok' and data.get('database') == 'connected' else 1)"
 
 CMD ["python", "serve.py"]

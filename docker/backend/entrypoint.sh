@@ -21,4 +21,20 @@ if [ -n "${AI_ENGINE_CA_BUNDLE:-}" ] && [ ! -r "${AI_ENGINE_CA_BUNDLE}" ]; then
     exit 2
 fi
 
+if [ -n "${TRUSTED_PROXIES:-}" ]; then
+    old_ifs="$IFS"
+    IFS=','
+    for proxy_entry in $TRUSTED_PROXIES; do
+        trimmed="$(printf '%s' "$proxy_entry" | tr -d '[:space:]')"
+        case "$trimmed" in
+            '*'|'**'|'0.0.0.0/0'|'::/0'|'REMOTE_ADDR')
+                echo "FATAL: TRUSTED_PROXIES must not use wildcard or catch-all values." >&2
+                IFS="$old_ifs"
+                exit 2
+                ;;
+        esac
+    done
+    IFS="$old_ifs"
+fi
+
 exec "$@"

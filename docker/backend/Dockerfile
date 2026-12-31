@@ -61,7 +61,7 @@ USER www-data
 EXPOSE 9000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD php -r 'exit(@fsockopen("127.0.0.1", 9000, $e, $s, 2) ? 0 : 1);'
+    CMD sh -c 'SCRIPT_NAME=/index.php SCRIPT_FILENAME=/var/www/html/public/index.php REQUEST_METHOD=GET REQUEST_URI=/up SERVER_NAME=localhost SERVER_PORT=80 cgi-fcgi -bind -connect 127.0.0.1:9000 | grep -q "Application up"'
 
 ENTRYPOINT ["/usr/local/bin/itfss-api-entrypoint.sh"]
 CMD ["php-fpm", "-F"]

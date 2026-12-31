@@ -6,6 +6,8 @@
     encode zstd gzip
 
     header {
+        Strict-Transport-Security "max-age=31536000"
+        Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         Referrer-Policy "strict-origin-when-cross-origin"
@@ -29,5 +31,12 @@
         root * /srv/www
         try_files {path} /index.html
         file_server
+    }
+}
+
+# Loopback-only container liveness probe (not published on any host or bridge port).
+http://127.0.0.1:8080 {
+    handle /healthz {
+        respond "ok" 200
     }
 }

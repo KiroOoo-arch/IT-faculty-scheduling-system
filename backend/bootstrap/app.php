@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -22,6 +23,17 @@ return Application::configure(basePath: dirname(__DIR__))
         // challenge can establish a browser session and not only a bearer
         // token. Bearer-token clients are unaffected.
         $middleware->statefulApi();
+
+        // Trust only the exact reverse-proxy address(es) configured via
+        // `config/trustedproxy.php` (TRUSTED_PROXIES), never wildcards.
+        // Keeping `at` null lets Illuminate\Http\Middleware\TrustProxies read
+        // the cached config cleanly; direct local dev leaves it null.
+        $middleware->trustProxies(
+            headers: Request::HEADER_X_FORWARDED_FOR
+                | Request::HEADER_X_FORWARDED_HOST
+                | Request::HEADER_X_FORWARDED_PORT
+                | Request::HEADER_X_FORWARDED_PROTO
+        );
 
         $middleware->alias([
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,

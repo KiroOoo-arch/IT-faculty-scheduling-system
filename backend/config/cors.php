@@ -8,12 +8,10 @@ return [
     // verbs and headers the API actually serves.
     'allowed_methods' => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
-    'allowed_origins' => [
-        env('FRONTEND_URL', 'http://localhost:5173'),
-        'http://127.0.0.1:5173',
-        'http://localhost:5173',
-        'http://localhost:3000',
-    ],
+    'allowed_origins' => \App\Support\CorsOriginConfig::resolve(
+        env('FRONTEND_URL'),
+        (string) env('APP_ENV', 'production'),
+    ),
 
     'allowed_origins_patterns' => [],
 
