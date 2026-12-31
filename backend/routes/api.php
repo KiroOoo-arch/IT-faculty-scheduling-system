@@ -17,10 +17,10 @@ use App\Http\Middleware\CoordinateSchedulingInputs;
 use Illuminate\Support\Facades\Route;
 
 // --- Public routes ---
-Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
 
 // MFA verification during login (public, challenge-based).
-Route::post('/mfa/verify', [MfaController::class, 'verify'])->middleware('throttle:10,1');
+Route::post('/mfa/verify', [MfaController::class, 'verify'])->middleware('throttle:mfa-verify');
 
 // The Privacy Policy and Terms of Use are readable without an account, and the
 // pages read which version is current from here, so a client can never decide
@@ -42,10 +42,10 @@ Route::middleware('auth:sanctum')->group(function () {
     // can complete mandatory MFA enrollment. Each endpoint enforces admin role
     // inside MfaController::deniesNonAdmin().
     Route::get('/mfa/status', [MfaController::class, 'status']);
-    Route::post('/mfa/enroll', [MfaController::class, 'enroll'])->middleware('throttle:5,1');
-    Route::post('/mfa/enroll/confirm', [MfaController::class, 'enrollConfirm'])->middleware('throttle:10,1');
-    Route::post('/mfa/recovery-codes/regenerate', [MfaController::class, 'regenerateRecoveryCodes'])->middleware('throttle:5,1');
-    Route::post('/mfa/disable', [MfaController::class, 'disable'])->middleware('throttle:5,1');
+    Route::post('/mfa/enroll', [MfaController::class, 'enroll'])->middleware('throttle:mfa-enroll');
+    Route::post('/mfa/enroll/confirm', [MfaController::class, 'enrollConfirm'])->middleware('throttle:mfa-enroll-confirm');
+    Route::post('/mfa/recovery-codes/regenerate', [MfaController::class, 'regenerateRecoveryCodes'])->middleware('throttle:mfa-recovery-regenerate');
+    Route::post('/mfa/disable', [MfaController::class, 'disable'])->middleware('throttle:mfa-disable');
 
     // All routes below are admin-only (EnsureUserIsAdmin middleware).
     // Faculty are records, not users — no faculty accounts exist.
@@ -99,7 +99,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::apiResource('users', \App\Http\Controllers\UserController::class)->except(['update']);
         Route::match(['PUT', 'PATCH'], '/users/{user}', [\App\Http\Controllers\UserController::class, 'update'])
             ->name('users.update')
-            ->middleware('throttle:10,1');
+            ->middleware('throttle:users-update');
         Route::post('/faculties/{faculty}/subjects', [FacultyController::class, 'attachSubjects']);
         Route::delete('/faculties/{faculty}/subjects/{subjectId}', [FacultyController::class, 'detachSubject']);
         Route::post('/faculties/{faculty}/availability', [FacultyController::class, 'updateAvailability']);

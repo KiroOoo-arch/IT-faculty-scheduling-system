@@ -231,7 +231,14 @@ test.describe.serial('Browser session, Sanctum CSRF, and logout revocation', () 
       (res) => res.url().includes('/api/logout') && res.request().method() === 'POST',
     )
     await page.getByRole('button', { name: 'Log out' }).first().click()
-    expect((await logoutPromise).status()).toBe(200)
+    const logoutResponse = await logoutPromise
+    const logoutSetCookieNames = (await logoutResponse.headersArray())
+      .filter((header) => header.name.toLowerCase() === 'set-cookie')
+      .map((header) => header.value.split('=')[0].trim())
+    expect(
+      logoutResponse.status(),
+      `POST /api/logout returned ${logoutResponse.status()} (set-cookie names=${JSON.stringify(logoutSetCookieNames)})`,
+    ).toBe(200)
 
     await expect(page).toHaveURL(/\/login$/)
     expect(await page.evaluate(() => window.localStorage.getItem('token'))).toBeNull()
@@ -246,8 +253,15 @@ test.describe.serial('Browser session, Sanctum CSRF, and logout revocation', () 
         headers: { Accept: 'application/json' },
         credentials: 'include',
       })
-      return response.status
+      return {
+        status: response.status,
+        cacheControl: response.headers.get('cache-control'),
+        contentType: response.headers.get('content-type'),
+      }
     })
-    expect(sectionsAfterLogout).toBe(401)
+    expect(
+      sectionsAfterLogout.status,
+      `GET /api/sections after logout returned ${sectionsAfterLogout.status} (cache-control=${sectionsAfterLogout.cacheControl}, content-type=${sectionsAfterLogout.contentType}, logout set-cookie names=${JSON.stringify(logoutSetCookieNames)})`,
+    ).toBe(401)
   })
 })
