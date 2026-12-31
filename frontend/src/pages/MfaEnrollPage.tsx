@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { API_BASE_URL, apiFetch, useAuth } from '../context/auth'
 import { SYSTEM_ORG } from '../constants/system'
+import { safeQrDataUri } from '../utils/qrSvg'
 
 /*
  * Forced enrollment for an administrator whose account has no second factor.
@@ -23,16 +24,6 @@ type Enrollment = {
   secret: string
   qrCodeSvg: string
   otpauthUri: string
-}
-
-/** The QR image is rendered as an image, never injected as markup. */
-function safeQrDataUri(svg: unknown): string | null {
-  if (typeof svg !== 'string') return null
-  const trimmed = svg.trimStart()
-  if (!/^<svg[\s>]/i.test(trimmed)) return null
-  // Reject anything script-bearing before it is placed in an <img src>.
-  if (/<script|onload\s*=|onerror\s*=|javascript:/i.test(trimmed)) return null
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`
 }
 
 const fieldClass =
