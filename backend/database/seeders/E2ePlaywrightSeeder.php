@@ -514,7 +514,7 @@ class E2ePlaywrightSeeder extends Seeder
 
     private function hasNonEmptyEnvValue(string $key): bool
     {
-        foreach ([$_ENV, $_SERVER] as $bag) {
+        foreach ([$_SERVER, $_ENV] as $bag) {
             if (array_key_exists($key, $bag) && $bag[$key] !== null && trim((string) $bag[$key]) !== '') {
                 return true;
             }
@@ -535,7 +535,7 @@ class E2ePlaywrightSeeder extends Seeder
 
     private function readEnvValue(string $key): ?string
     {
-        foreach ([$_ENV, $_SERVER] as $bag) {
+        foreach ([$_SERVER, $_ENV] as $bag) {
             if (array_key_exists($key, $bag) && $bag[$key] !== null && trim((string) $bag[$key]) !== '') {
                 return trim((string) $bag[$key]);
             }

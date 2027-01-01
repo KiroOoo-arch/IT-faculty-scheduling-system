@@ -1153,6 +1153,13 @@ class ScheduleSessionMultiSessionTest extends TestCase
     // 11. The legacy single-session endpoint keeps its contract
     // -----------------------------------------------------------------------
 
+    private function expectedStoredTime(string $hhmm): string
+    {
+        return \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'sqlite'
+            ? $hhmm
+            : $hhmm.':00';
+    }
+
     #[Test]
     public function the_legacy_single_session_endpoint_still_edits_one_meeting(): void
     {
@@ -1173,8 +1180,8 @@ class ScheduleSessionMultiSessionTest extends TestCase
         $this->assertDatabaseHas('schedule_sessions', [
             'id' => $session->id,
             'day_of_week' => 3,
-            'start_time' => '14:00:00',
-            'end_time' => '15:00:00',
+            'start_time' => $this->expectedStoredTime('14:00'),
+            'end_time' => $this->expectedStoredTime('15:00'),
         ]);
     }
 
@@ -1367,8 +1374,8 @@ class ScheduleSessionMultiSessionTest extends TestCase
 
         $this->assertDatabaseHas('schedule_sessions', [
             'id' => $session->id,
-            'start_time' => '09:00:00',
-            'end_time' => '11:00:00',
+            'start_time' => $this->expectedStoredTime('09:00'),
+            'end_time' => $this->expectedStoredTime('11:00'),
         ]);
     }
 
@@ -1395,8 +1402,8 @@ class ScheduleSessionMultiSessionTest extends TestCase
         $this->assertDatabaseHas('schedule_sessions', [
             'id' => $session->id,
             'day_of_week' => 3,
-            'start_time' => '13:00:00',
-            'end_time' => '16:00:00',
+            'start_time' => $this->expectedStoredTime('13:00'),
+            'end_time' => $this->expectedStoredTime('16:00'),
         ]);
     }
 
@@ -1419,7 +1426,7 @@ class ScheduleSessionMultiSessionTest extends TestCase
 
         $this->assertDatabaseHas('schedule_sessions', [
             'id' => $session->id,
-            'end_time' => '11:00:00',
+            'end_time' => $this->expectedStoredTime('11:00'),
         ]);
     }
 
@@ -1458,7 +1465,7 @@ class ScheduleSessionMultiSessionTest extends TestCase
 
         $this->assertDatabaseHas('schedule_sessions', [
             'id' => $session->id,
-            'end_time' => '11:00:00',
+            'end_time' => $this->expectedStoredTime('11:00'),
         ]);
     }
 
@@ -1671,8 +1678,8 @@ class ScheduleSessionMultiSessionTest extends TestCase
 
         $this->assertDatabaseHas('schedule_sessions', [
             'id' => $session->id,
-            'start_time' => '09:30:00',
-            'end_time' => '11:00:00',
+            'start_time' => $this->expectedStoredTime('09:30'),
+            'end_time' => $this->expectedStoredTime('11:00'),
         ]);
     }
 
@@ -1752,7 +1759,7 @@ class ScheduleSessionMultiSessionTest extends TestCase
 
         $this->assertDatabaseHas('schedule_sessions', [
             'id' => $session->id,
-            'end_time' => '11:00:00',
+            'end_time' => $this->expectedStoredTime('11:00'),
         ]);
     }
 

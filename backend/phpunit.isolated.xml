@@ -11,6 +11,13 @@
         <env name="CACHE_STORE" value="array" force="true"/>
         <env name="DB_CONNECTION" value="pgsql" force="true"/>
         <env name="DB_DATABASE" value="scheduling_system_testing_isolated" force="true"/>
+        <!-- Non-forced expected host/port for live PG guard; runtime env wins, port fails closed if unset. -->
+        <env name="ITFSS_DEMO_EXPECTED_HOST" value="127.0.0.1"/>
+        <env name="ITFSS_DEMO_EXPECTED_PORT" value=""/>
+        <env name="DB_URL" value="" force="true"/>
+        <server name="DB_URL" value="" force="true"/>
+        <env name="DATABASE_URL" value="" force="true"/>
+        <server name="DATABASE_URL" value="" force="true"/>
         <env name="DB_USERNAME" value="its_test_runner" force="true"/>
         <!-- DB_PASSWORD is not forced here; it must be set from the environment
              by run_isolated_e2e_test.sh (e.g., exported from the project's .env) -->

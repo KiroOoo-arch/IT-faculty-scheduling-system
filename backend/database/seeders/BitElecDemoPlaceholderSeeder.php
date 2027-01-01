@@ -263,6 +263,21 @@ class BitElecDemoPlaceholderSeeder extends Seeder
         ['name' => 'DEMO Engr. Sofia Pascual (ELEC)', 'subjects' => ['DEM-E3-02', 'DEM-E3-04', 'DEM-E2-03', 'ELEC201']],
     ];
 
+    /** @var (callable(): array{db?: mixed, usr?: mixed, is_superuser?: mixed, server_addr?: mixed, server_port?: mixed})|null */
+    private $liveIdentityProbe = null;
+
+    /**
+     * Inject a live PostgreSQL identity probe (used by DB-free guard unit tests).
+     *
+     * @param  (callable(): array{db?: mixed, usr?: mixed, is_superuser?: mixed, server_addr?: mixed, server_port?: mixed})|null  $probe
+     */
+    public function setLiveIdentityProbe(?callable $probe): self
+    {
+        $this->liveIdentityProbe = $probe;
+
+        return $this;
+    }
+
     public function run(): void
     {
         $this->assertSafeExecutionTarget();
@@ -343,7 +358,7 @@ class BitElecDemoPlaceholderSeeder extends Seeder
             $this->assertNotAdditionalRefusedRole((string) ($context['configured_user'] ?? ''));
 
             try {
-                $identity = DemoDatabaseTargetGuard::verify($context);
+                $identity = DemoDatabaseTargetGuard::verify($context, $this->liveIdentityProbe);
             } catch (DemoDatabaseTargetException $e) {
                 throw new RuntimeException(
                     'Refusing to run BitElecDemoPlaceholderSeeder: '.$e->getMessage(),
@@ -359,14 +374,12 @@ class BitElecDemoPlaceholderSeeder extends Seeder
         }
 
         $driver = strtolower(trim((string) config('database.default', '')));
-        $envDbUrl = $this->readProcessEnv('DB_URL');
-        $envDatabaseUrl = $this->readProcessEnv('DATABASE_URL');
         $configuredUrl = trim((string) config("database.connections.{$driver}.url", ''));
 
         if (
             $configuredUrl !== ''
-            || ($envDbUrl !== null && trim($envDbUrl) !== '')
-            || ($envDatabaseUrl !== null && trim($envDatabaseUrl) !== '')
+            || $this->hasAnyNonEmptyProcessEnv('DB_URL')
+            || $this->hasAnyNonEmptyProcessEnv('DATABASE_URL')
         ) {
             throw new RuntimeException(
                 'Refusing to run BitElecDemoPlaceholderSeeder: DB_URL and DATABASE_URL overrides must be unset or empty.'
@@ -449,6 +462,41 @@ class BitElecDemoPlaceholderSeeder extends Seeder
                 );
             }
 
+            $configuredHost = DemoDatabaseTargetGuard::normalizeHost(config('database.connections.pgsql.host', ''));
+            $configuredPort = DemoDatabaseTargetGuard::parsePort(config('database.connections.pgsql.port', ''));
+
+            if ($configuredHost === null || $configuredPort === null) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: PostgreSQL testing target requires explicit non-empty DB_HOST and valid DB_PORT.'
+                );
+            }
+
+            $expectedHost = DemoDatabaseTargetGuard::normalizeHost($this->readProcessEnv('ITFSS_DEMO_EXPECTED_HOST'));
+            if ($expectedHost === null) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: PostgreSQL testing target requires explicit non-empty ITFSS_DEMO_EXPECTED_HOST.'
+                );
+            }
+
+            if ($configuredHost !== $expectedHost) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: configured DB_HOST does not match ITFSS_DEMO_EXPECTED_HOST.'
+                );
+            }
+
+            $expectedPort = DemoDatabaseTargetGuard::parsePort($this->readProcessEnv('ITFSS_DEMO_EXPECTED_PORT'));
+            if ($expectedPort === null) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: PostgreSQL testing target requires explicit valid ITFSS_DEMO_EXPECTED_PORT (1-65535).'
+                );
+            }
+
+            if ($configuredPort !== $expectedPort) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: configured DB_PORT does not match ITFSS_DEMO_EXPECTED_PORT.'
+                );
+            }
+
             if (DB::connection('pgsql')->getDriverName() !== 'pgsql') {
                 throw new RuntimeException(
                     'Refusing to run BitElecDemoPlaceholderSeeder: active connection driver is not PostgreSQL.'
@@ -456,7 +504,9 @@ class BitElecDemoPlaceholderSeeder extends Seeder
             }
 
             try {
-                $live = DemoDatabaseTargetGuard::queryLiveIdentity();
+                $live = $this->liveIdentityProbe !== null
+                    ? ($this->liveIdentityProbe)()
+                    : DemoDatabaseTargetGuard::queryLiveIdentity();
             } catch (DemoDatabaseTargetException $e) {
                 throw new RuntimeException(
                     'Refusing to run BitElecDemoPlaceholderSeeder: '.$e->getMessage(),
@@ -493,6 +543,21 @@ class BitElecDemoPlaceholderSeeder extends Seeder
                 );
             }
 
+            try {
+                DemoDatabaseTargetGuard::verifyLiveHostAndPort(
+                    $expectedHost,
+                    $expectedPort,
+                    $live['server_addr'] ?? null,
+                    $live['server_port'] ?? null
+                );
+            } catch (DemoDatabaseTargetException $e) {
+                throw new RuntimeException(
+                    'Refusing to run BitElecDemoPlaceholderSeeder: '.$e->getMessage(),
+                    0,
+                    $e
+                );
+            }
+
             return;
         }
 
@@ -523,7 +588,7 @@ class BitElecDemoPlaceholderSeeder extends Seeder
 
     private function readProcessEnv(string $key): ?string
     {
-        foreach ([$_ENV, $_SERVER] as $bag) {
+        foreach ([$_SERVER, $_ENV] as $bag) {
             if (array_key_exists($key, $bag) && $bag[$key] !== null && (string) $bag[$key] !== '') {
                 return (string) $bag[$key];
             }
@@ -536,6 +601,19 @@ class BitElecDemoPlaceholderSeeder extends Seeder
         }
 
         return null;
+    }
+
+    private function hasAnyNonEmptyProcessEnv(string $key): bool
+    {
+        foreach ([$_SERVER, $_ENV] as $bag) {
+            if (array_key_exists($key, $bag) && $bag[$key] !== null && trim((string) $bag[$key]) !== '') {
+                return true;
+            }
+        }
+
+        $value = getenv($key);
+
+        return $value !== false && trim((string) $value) !== '';
     }
 
     private static function normalizePgBool(mixed $value): ?bool
@@ -578,7 +656,7 @@ class BitElecDemoPlaceholderSeeder extends Seeder
         return (int) $id;
     }
 
-    private function seedRooms(): void
+    protected function seedRooms(): void
     {
         foreach (array_merge(self::BASELINE_DEMO_ROOMS, self::SYNTHETIC_DEMO_ROOMS) as $room) {
             Room::updateOrCreate(['name' => $room['name']], $room);

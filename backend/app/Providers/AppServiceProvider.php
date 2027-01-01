@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Support\PostgresTlsPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -16,6 +17,8 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        PostgresTlsPolicy::assertFromRuntime();
+
         // Named, route-scoped rate limiters. Laravel's unnamed `throttle:x,y`
         // omits the route URI from its key, causing separate endpoints to share
         // the same per-IP or per-user bucket.

@@ -183,6 +183,13 @@ class ScheduleSessionConflictTest extends TestCase
         $this->assertSame('11:00:00', $this->session->end_time);
     }
 
+    private function expectedStoredTime(string $hhmm): string
+    {
+        return \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'sqlite'
+            ? $hhmm
+            : $hhmm.':00';
+    }
+
     #[Test]
     public function edit_onto_the_break_is_allowed_when_the_break_is_disabled(): void
     {
@@ -197,7 +204,7 @@ class ScheduleSessionConflictTest extends TestCase
             ->assertOk();
 
         $this->session->refresh();
-        $this->assertSame('12:00:00', $this->session->start_time);
+        $this->assertSame($this->expectedStoredTime('12:00'), $this->session->start_time);
     }
 
     #[Test]
@@ -231,7 +238,7 @@ class ScheduleSessionConflictTest extends TestCase
             ->assertOk();
 
         $this->session->refresh();
-        $this->assertSame('12:00:00', $this->session->start_time);
+        $this->assertSame($this->expectedStoredTime('12:00'), $this->session->start_time);
     }
 
     #[Test]
@@ -268,7 +275,7 @@ class ScheduleSessionConflictTest extends TestCase
             ->assertOk();
 
         $this->session->refresh();
-        $this->assertSame('12:00:00', $this->session->end_time);
+        $this->assertSame($this->expectedStoredTime('12:00'), $this->session->end_time);
     }
 
     #[Test]
@@ -481,7 +488,7 @@ class ScheduleSessionConflictTest extends TestCase
 
         $this->session->refresh();
         $this->assertSame(2, $this->session->day_of_week);
-        $this->assertSame('09:00:00', $this->session->start_time);
+        $this->assertSame($this->expectedStoredTime('09:00'), $this->session->start_time);
     }
 
     #[Test]
@@ -507,6 +514,6 @@ class ScheduleSessionConflictTest extends TestCase
             ->assertOk();
 
         $this->session->refresh();
-        $this->assertSame('13:00:00', $this->session->start_time);
+        $this->assertSame($this->expectedStoredTime('13:00'), $this->session->start_time);
     }
 }

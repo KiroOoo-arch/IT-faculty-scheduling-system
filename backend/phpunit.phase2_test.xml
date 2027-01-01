@@ -11,9 +11,14 @@
     migration rehearsal database by name, and verifies the identity the server
     itself reports.
 
-    A run that would execute a destructive test additionally needs a target whose
-    role holds DDL rights; a run whose selection contains no such test is verified
-    for identity only. See tests/support/DatabaseTargetGuard.php.
+    Fail-closed policy: non-empty DB_URL/DATABASE_URL overrides, cross-source
+    disagreement across all 8 DB_* keys, cached Laravel config, and PostgreSQL
+    superuser roles (rolsuper = true) are refused. DDL rights on schema public
+    are required for every guarded run except a positively identified
+    list-tests-only invocation classified by exact argv token parsing; unknown
+    shapes fail closed. TestCase::setUpTraits() also verifies Laravel's live
+    runtime write/read PDO identity before database traits run.
+    See tests/support/DatabaseTargetGuard.php.
 -->
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
@@ -33,14 +38,20 @@
         </include>
     </source>
     <php>
-        <env name="APP_ENV" value="testing"/>
+        <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
-        <env name="DB_CONNECTION" value="pgsql"/>
-        <env name="DB_DATABASE" value="scheduling_system_phase2_test_20261011"/>
-        <env name="DB_URL" value=""/>
+        <env name="DB_CONNECTION" value="pgsql" force="true"/>
+        <env name="DB_DATABASE" value="scheduling_system_phase2_test_20261011" force="true"/>
+        <!-- Non-forced expected host/port for live PG guard; runtime env wins, port fails closed if unset. -->
+        <env name="ITFSS_DEMO_EXPECTED_HOST" value="127.0.0.1"/>
+        <env name="ITFSS_DEMO_EXPECTED_PORT" value=""/>
+        <env name="DB_URL" value="" force="true"/>
+        <server name="DB_URL" value="" force="true"/>
+        <env name="DATABASE_URL" value="" force="true"/>
+        <server name="DATABASE_URL" value="" force="true"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>

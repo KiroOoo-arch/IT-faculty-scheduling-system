@@ -97,6 +97,7 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            'sslrootcert' => env('DB_SSLROOTCERT') ?: null,
 
             // Laravel issues `set time zone 'UTC'` on connect when this key is
             // present. Without it the session timezone is whatever the server's

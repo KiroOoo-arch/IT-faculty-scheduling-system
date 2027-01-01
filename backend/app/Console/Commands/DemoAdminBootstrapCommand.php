@@ -281,7 +281,7 @@ class DemoAdminBootstrapCommand extends Command
 
     private function readProcessEnv(string $key): ?string
     {
-        foreach ([$_ENV, $_SERVER] as $bag) {
+        foreach ([$_SERVER, $_ENV] as $bag) {
             if (array_key_exists($key, $bag) && $bag[$key] !== null && (string) $bag[$key] !== '') {
                 return (string) $bag[$key];
             }

@@ -1,57 +1,34 @@
 <?php
 
 /**
- * The target guard for tests that write to PostgreSQL.
+ * The target guard for tests that run against PostgreSQL.
  *
- * `DepartmentPreflightTest::it_fails_when_the_department_migrations_have_not_been_applied`
- * is genuinely destructive: `RefreshDatabase` runs `migrate:fresh` (drops every
- * table in the target database) and the test body then executes
- * `DROP TABLE IF EXISTS ... CASCADE`. Run it against the wrong database and it
- * drops that database's tables. There is no SQLite-style bootstrap protecting a
- * PostgreSQL run, and the PHPUnit environment elements that name a database are
- * not forced, so an exported shell value or a cached configuration can redirect
- * the connection.
+ * Every guarded PostgreSQL test execution requires DDL rights on an explicitly
+ * allowlisted disposable database owned by a non-superuser role, with the sole
+ * exception of a positively identified `--list-tests`-only invocation.
  *
- * This class is the decision, with the connection injected, so the decision is
- * testable without touching PostgreSQL:
- *
- *   - nothing that can reach a database runs before every name-based refusal has
- *     passed. The order matters more than the wording: a refused name must never
- *     open a connection, and a probe that is never called cannot drop anything;
- *   - the allowlist is positive and explicit. A database is permitted because it
- *     is named here, not because nothing forbade it;
- *   - the source database and the migration rehearsal database are refused by
- *     name, before the allowlist is consulted, so no future allowlist edit can
- *     admit them by accident;
- *   - the identity the *server* reports must equal the database that was
- *     requested. Comparing the request against itself proves nothing, which is
- *     exactly the failure mode a cached or overridden configuration produces;
- *   - the role must hold the DDL rights the test needs. Without them the run
- *     would die halfway through `migrate:fresh` with a permission error, which
- *     reads like a broken test instead of a database that was never a valid
- *     target. The guard refuses instead, and never works around it.
- *
- * The class performs no writes of its own, opens no connection of its own, and
- * knows no credentials: the only SQL it carries is the two read-only probes.
+ * This class is a pure decision and runtime-verification helper: it opens no
+ * PDO connections of its own and executes no SQL statements directly (probes
+ * and runtime identity resolvers are injected by the bootstraps and TestCase).
  */
 final class DatabaseTargetGuard
 {
-    /** The only driver a destructive PostgreSQL test may use. */
+    /** The only driver a guarded PostgreSQL test run may use. */
     public const EXPECTED_DRIVER = 'pgsql';
 
     /**
-     * Databases a destructive test may run against: disposable test databases the
-     * project's own PHPUnit configurations already name. `phpunit.xml` names the
-     * first, `phpunit.phase2_test.xml` the second.
+     * Databases a guarded PostgreSQL test run may target: disposable test
+     * databases named by the project's own PHPUnit configurations.
      */
     public const ALLOWED_DATABASES = [
         'scheduling_system_testing',
+        'scheduling_system_testing_isolated',
         'scheduling_system_phase2_test_20261011',
     ];
 
     /**
      * Databases that are never a test target, whatever any other list says: the
-     * source database, and the migration rehearsal database.
+     * source database and the migration rehearsal database.
      */
     public const REFUSED_DATABASES = [
         'scheduling_system',
@@ -59,38 +36,147 @@ final class DatabaseTargetGuard
     ];
 
     /**
-     * The tests in this project's suites that destroy what they run against:
-     * `RefreshDatabase` plus the test body's own `DROP TABLE ... CASCADE`. A
-     * selection that reaches any of these is the only selection that needs DDL
-     * rights, which is what lets the ordinary PostgreSQL suite keep running
-     * against a database whose role has no DDL rights at all.
+     * Historical reference constant retained for backward compatibility with
+     * callers inspecting the canonical destructive test name. Under the
+     * fail-closed policy, EVERY guarded PostgreSQL execution requires DDL
+     * unless positively classified as `--list-tests`-only.
      */
     public const DESTRUCTIVE_TESTS = [
         'Tests\\Feature\\DepartmentPreflightTest::it_fails_when_the_department_migrations_have_not_been_applied',
     ];
 
-    /** PHPUnit's options that narrow a selection, as the runner spells them. */
-    public const SELECTION_OPTIONS = ['--filter', '--exclude-filter'];
+    /**
+     * Environment keys that must never carry a non-empty value during guarded
+     * PostgreSQL test runs because Laravel's ConfigurationUrlParser would
+     * override discrete host/port/database/user/password settings at runtime.
+     */
+    public const FORBIDDEN_URL_KEYS = ['DB_URL', 'DATABASE_URL'];
 
-    /** PHPUnit's options that print the suite's shape without executing a test. */
-    public const LISTING_OPTIONS = ['--list-tests', '--list-suites', '--list-groups'];
+    /** Environment keys that must not disagree across $_SERVER, $_ENV, and getenv(). */
+    public const AGREEMENT_KEYS = [
+        'DB_CONNECTION',
+        'DB_DATABASE',
+        'DB_HOST',
+        'DB_PORT',
+        'DB_USERNAME',
+        'DB_PASSWORD',
+        'DB_URL',
+        'DATABASE_URL',
+    ];
 
-    /** Environment keys that must not disagree across the environment sources. */
-    public const AGREEMENT_KEYS = ['DB_CONNECTION', 'DB_DATABASE', 'DB_URL'];
+    /** Environment keys whose values must never be echoed in error output. */
+    public const SENSITIVE_KEYS = ['DB_PASSWORD', 'DB_URL', 'DATABASE_URL'];
 
     /** Read-only: the database name as the server itself reports it. */
     public const IDENTITY_SQL = 'select current_database()';
 
     /**
-     * Read-only: whether the connected role could create objects in schema
-     * `public` — the right `migrate:fresh` and the test's `DROP TABLE` both need.
+     * Read-only: full runtime connection identity verified by both the
+     * bootstrap probe and TestCase::setUpTraits() on Laravel's live PDO.
+     */
+    public const FULL_IDENTITY_SQL =
+        'SELECT current_database() AS db, '
+        .'current_user AS usr, '
+        .'host(inet_server_addr()) AS server_addr, '
+        .'inet_server_port() AS server_port, '
+        .'(SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS is_superuser';
+
+    /**
+     * Read-only: whether the connected role can create objects in schema
+     * `public` — required for migrate:fresh and DDL lifecycle tests.
      */
     public const DDL_SQL = "select has_schema_privilege(current_user, 'public', 'CREATE')";
 
     /**
-     * Every value each environment source holds for a key, duplicates removed.
-     * An absent or empty entry holds no opinion and is left out, so an unset
-     * `DB_DATABASE` cannot masquerade as agreement.
+     * Verified target identity recorded by the active PostgreSQL bootstrap.
+     * Null when no PostgreSQL guard bootstrap has run (e.g. SQLite suites).
+     *
+     * @var array{driver: string, db: string, usr: string, server_addr: ?string, server_port: ?int, is_superuser: bool}|null
+     */
+    private static ?array $verifiedTarget = null;
+
+    /**
+     * Collision-free per-PDO runtime verification cache (PHP 8.0+ WeakMap).
+     * Keys are actual PDO object instances, never spl_object_id().
+     *
+     * @var \WeakMap<object, string>|null
+     */
+    private static ?\WeakMap $verifiedPdos = null;
+
+    /**
+     * Read a single key from a PHP superglobal bag ($_SERVER or $_ENV) with the
+     * exact scalar-filtering semantics of phpdotenv v5.7.0 ServerConstAdapter
+     * and EnvConstAdapter (src/Repository/Adapter/{Server,Env}ConstAdapter.php:39-58).
+     *
+     * Returns null when absent, null, or non-scalar; returns '' for an explicit
+     * empty string and '0' for '0'/0 (distinct from null/missing).
+     */
+    private static function readArrayEnvSource(string $key, array $bag): ?string
+    {
+        if (! array_key_exists($key, $bag) || ! is_scalar($bag[$key])) {
+            return null;
+        }
+
+        $raw = $bag[$key];
+
+        if ($raw === false) {
+            return 'false';
+        }
+
+        if ($raw === true) {
+            return 'true';
+        }
+
+        return (string) $raw;
+    }
+
+    /**
+     * Read a single key via getenv() with the exact semantics of phpdotenv v5.7.0
+     * PutenvAdapter::read() (src/Repository/Adapter/PutenvAdapter.php:54-64).
+     */
+    private static function readGetenvSource(string $key, callable $getenv): ?string
+    {
+        if (str_contains($key, "\0")) {
+            return null;
+        }
+
+        $raw = $getenv($key);
+
+        return is_string($raw) ? $raw : null;
+    }
+
+    /**
+     * Apply the string value normalization of Laravel v13.29.0
+     * Illuminate\Support\Env::getOption() (src/Illuminate/Support/Env.php:252-277):
+     * 'empty'/'(empty)' and 'null'/'(null)' map to '' for string DB config keys,
+     * and matching outer single/double quotes are stripped.
+     */
+    private static function normalizeLaravelEnvString(string $value): string
+    {
+        switch (strtolower($value)) {
+            case 'empty':
+            case '(empty)':
+            case 'null':
+            case '(null)':
+                return '';
+            case 'true':
+            case '(true)':
+                return 'true';
+            case 'false':
+            case '(false)':
+                return 'false';
+        }
+
+        if (preg_match('/\A([\'"])(.*)\1\z/', $value, $matches)) {
+            return $matches[2];
+        }
+
+        return $value;
+    }
+
+    /**
+     * Every non-empty normalized value each environment source holds for a key,
+     * in Laravel's precedence order ($_SERVER, $_ENV, getenv()), duplicates removed.
      *
      * @return list<string>
      */
@@ -98,27 +184,102 @@ final class DatabaseTargetGuard
     {
         $values = [];
 
-        foreach ([$server, $env] as $bag) {
-            if (array_key_exists($key, $bag) && $bag[$key] !== null && (string) $bag[$key] !== '') {
-                $values[] = (string) $bag[$key];
+        foreach (self::definedValuesFor($key, $server, $env, $getenv) as $value) {
+            if ($value !== '') {
+                $values[] = $value;
             }
         }
 
-        $value = $getenv($key);
+        return $values;
+    }
 
-        if ($value !== false && $value !== null && (string) $value !== '') {
-            $values[] = (string) $value;
+    /**
+     * Every defined (including explicitly empty '') normalized value across
+     * $_SERVER, $_ENV, and getenv(), duplicates removed.
+     *
+     * @return list<string>
+     */
+    public static function definedValuesFor(string $key, array $server, array $env, callable $getenv): array
+    {
+        $values = [];
+
+        foreach ([
+            self::readArrayEnvSource($key, $server),
+            self::readArrayEnvSource($key, $env),
+            self::readGetenvSource($key, $getenv),
+        ] as $raw) {
+            if ($raw !== null) {
+                $values[] = self::normalizeLaravelEnvString($raw);
+            }
         }
 
         return array_values(array_unique($values));
     }
 
     /**
-     * The keys whose sources disagree. PHPUnit applies its `<env force="true">`
-     * elements to `$_ENV` and `putenv()` but leaves an already-set `$_SERVER`
-     * entry alone, so the three sources can describe different databases — and
-     * which one Laravel's `env()` trusts is not something this guard should have
-     * to predict. Disagreement is therefore a refusal.
+     * Resolve a single environment key matching installed Laravel v13.29.0
+     * Illuminate\Support\Env::getRepository() + phpdotenv v5.7.0
+     * RepositoryBuilder::DEFAULT_ADAPTERS + PutenvAdapter:
+     *
+     *   1. $_SERVER (ServerConstAdapter)
+     *   2. $_ENV    (EnvConstAdapter)
+     *   3. getenv() (PutenvAdapter)
+     *   4. $default (only when absent from all three sources)
+     *
+     * An explicit empty string '' (or '0') in a higher-precedence source is
+     * treated as DEFINED (Some('')), stopping fallback and overriding $default.
+     */
+    public static function resolveEnv(string $key, array $server, array $env, callable $getenv, string $default = ''): string
+    {
+        $fromServer = self::readArrayEnvSource($key, $server);
+        if ($fromServer !== null) {
+            return self::normalizeLaravelEnvString($fromServer);
+        }
+
+        $fromEnv = self::readArrayEnvSource($key, $env);
+        if ($fromEnv !== null) {
+            return self::normalizeLaravelEnvString($fromEnv);
+        }
+
+        $fromGetenv = self::readGetenvSource($key, $getenv);
+        if ($fromGetenv !== null) {
+            return self::normalizeLaravelEnvString($fromGetenv);
+        }
+
+        return $default;
+    }
+
+    /**
+     * Select the environment file name using the exact fallback rule of Laravel v13.29.0
+     * Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables::checkForSpecificEnvironmentFile()
+     * (src/Illuminate/Foundation/Bootstrap/LoadEnvironmentVariables.php:49-58):
+     * if APP_ENV is non-empty and .env.<APP_ENV> exists as a regular file under
+     * $backendRoot, return ".env.<APP_ENV>"; otherwise return ".env".
+     */
+    public static function selectEnvironmentFile(string $backendRoot, ?string $appEnv): string
+    {
+        if (is_string($appEnv) && $appEnv !== '') {
+            $candidate = '.env.'.$appEnv;
+            $candidatePath = rtrim($backendRoot, '/\\').DIRECTORY_SEPARATOR.$candidate;
+
+            if (is_file($candidatePath)) {
+                return $candidate;
+            }
+        }
+
+        return '.env';
+    }
+
+    /**
+     * Check for forbidden URL overrides (DB_URL, DATABASE_URL) and cross-source
+     * disagreement across $_SERVER, $_ENV, and getenv() for all AGREEMENT_KEYS.
+     *
+     * Because Laravel treats an explicit empty string '' as defined (stopping
+     * fallback), a key that is '' in one source and non-empty in another is
+     * refused as a cross-source disagreement (fail-closed). For DB_URL and
+     * DATABASE_URL, explicit '' across sources is permitted while any non-empty
+     * value in any source is refused. Sensitive key values (DB_PASSWORD, DB_URL,
+     * DATABASE_URL) are never echoed.
      *
      * @param  list<string>  $keys
      * @return list<string>
@@ -127,15 +288,31 @@ final class DatabaseTargetGuard
     {
         $problems = [];
 
+        foreach (self::FORBIDDEN_URL_KEYS as $urlKey) {
+            if (self::valuesFor($urlKey, $server, $env, $getenv) !== []) {
+                $problems[] = sprintf(
+                    '%s must be unset or empty during guarded PostgreSQL tests; URL overrides can redirect Laravel away from the verified target.',
+                    $urlKey
+                );
+            }
+        }
+
         foreach ($keys as $key) {
-            $values = self::valuesFor($key, $server, $env, $getenv);
+            $values = self::definedValuesFor($key, $server, $env, $getenv);
 
             if (count($values) > 1) {
+                $rendered = in_array($key, self::SENSITIVE_KEYS, true)
+                    ? 'values redacted'
+                    : implode(', ', array_map(
+                        static fn (string $v): string => $v === '' ? '<empty>' : $v,
+                        $values
+                    ));
+
                 $problems[] = sprintf(
                     '%s resolves to more than one value across the environment sources (%s); the guard refuses '
                         .'rather than guess which one Laravel will read.',
                     $key,
-                    implode(', ', $values)
+                    $rendered
                 );
             }
         }
@@ -144,135 +321,168 @@ final class DatabaseTargetGuard
     }
 
     /**
-     * The value PHPUnit was given for an option, or null when it was not given at
-     * all. Like PHPUnit's own parser, the last occurrence wins, and both the
-     * `--option=value` and `--option value` forms are understood.
+     * Refuse execution if Laravel's cached configuration file exists, because a
+     * cached config causes Laravel to ignore environment variables completely.
+     *
+     * @return list<string>
      */
-    public static function optionValue(array $argv, string $option): ?string
+    public static function configCacheProblems(string $backendRoot): array
     {
-        $value = null;
+        $cacheFile = rtrim($backendRoot, '/\\').DIRECTORY_SEPARATOR.'bootstrap'.DIRECTORY_SEPARATOR.'cache'.DIRECTORY_SEPARATOR.'config.php';
 
-        foreach (array_values($argv) as $index => $candidate) {
-            if (! is_string($candidate)) {
+        if (is_file($cacheFile)) {
+            return [
+                'bootstrap/cache/config.php is present; cached Laravel configuration bypasses PHPUnit environment variables. Clear the config cache before running guarded PostgreSQL tests.',
+            ];
+        }
+
+        return [];
+    }
+
+    /**
+     * Strictly classify whether a PHPUnit CLI argv is a positively identified
+     * `--list-tests`-only invocation that cannot execute any test.
+     *
+     * Parses argv as exact tokens (never substring matches). Requires:
+     * - non-empty argv with string executable at index 0;
+     * - exact token `--list-tests` appearing once;
+     * - every other token belonging solely to the small allowlist of harmless
+     *   configuration/display options (`-c <val>`, `--configuration <val>`,
+     *   `--configuration=<val>`, `--colors`, `--colors=never|auto|always`,
+     *   `--no-output`, `--no-progress`, `--no-results`).
+     *
+     * Anything else (positional paths, `--filter`, `--list-tests-xml`,
+     * `--list-groups`, `--list-suites`, duplicate flags, `--`, unknown
+     * flags, empty argv) fails closed and returns false.
+     */
+    public static function isListTestsOnlyInvocation(array $argv): bool
+    {
+        $tokens = array_values($argv);
+        $count = count($tokens);
+
+        if ($count < 2 || ! is_string($tokens[0]) || $tokens[0] === '') {
+            return false;
+        }
+
+        $sawListTests = false;
+        $sawConfig = false;
+        $sawColors = false;
+        $seenDisplayFlags = [];
+
+        for ($i = 1; $i < $count; $i++) {
+            $token = $tokens[$i];
+
+            if (! is_string($token) || $token === '') {
+                return false;
+            }
+
+            if ($token === '--') {
+                return false;
+            }
+
+            if ($token === '--list-tests') {
+                if ($sawListTests) {
+                    return false;
+                }
+                $sawListTests = true;
                 continue;
             }
 
-            if ($candidate === $option) {
-                $next = $argv[$index + 1] ?? null;
-                $value = is_string($next) ? $next : '';
-            } elseif (str_starts_with($candidate, $option.'=')) {
-                $value = substr($candidate, strlen($option) + 1);
+            if ($token === '-c' || $token === '--configuration') {
+                if ($sawConfig || ($i + 1) >= $count) {
+                    return false;
+                }
+                $next = $tokens[$i + 1];
+                if (! is_string($next) || $next === '' || str_starts_with($next, '-')) {
+                    return false;
+                }
+                $sawConfig = true;
+                $i++;
+                continue;
             }
+
+            if (str_starts_with($token, '--configuration=')) {
+                $val = substr($token, strlen('--configuration='));
+                if ($sawConfig || $val === '' || str_starts_with($val, '-')) {
+                    return false;
+                }
+                $sawConfig = true;
+                continue;
+            }
+
+            if ($token === '--colors' || preg_match('/^--colors=(never|auto|always)$/', $token) === 1) {
+                if ($sawColors) {
+                    return false;
+                }
+                $sawColors = true;
+                continue;
+            }
+
+            if (in_array($token, ['--no-output', '--no-progress', '--no-results'], true)) {
+                if (isset($seenDisplayFlags[$token])) {
+                    return false;
+                }
+                $seenDisplayFlags[$token] = true;
+                continue;
+            }
+
+            // Any other option, filter, list flag, or positional path fails closed.
+            return false;
         }
 
-        return $value;
+        return $sawListTests;
     }
 
     /**
-     * Would this pattern select that test? Derived exactly as
-     * `PHPUnit\Runner\Filter\NameFilterIterator::prepareFilter()` derives it — a
-     * pattern that begins with an alphanumeric character, or that is not a valid
-     * delimited pattern at all, is wrapped in `{..}` and matched
-     * case-insensitively; anything else is used as given — and matched against
-     * `ClassName::methodName`, the way PHPUnit matches it.
+     * Whether this invocation requires DDL rights.
+     *
+     * Fail-closed policy: EVERY guarded PostgreSQL invocation requires DDL,
+     * with the sole exception of a positively identified `--list-tests`-only
+     * invocation.
      */
-    public static function selects(string $pattern, string $test): bool
+    public static function selectionRequiresDdl(array $argv): bool
     {
-        return @preg_match(self::asRegularExpression($pattern), $test) === 1;
+        return ! self::isListTestsOnlyInvocation($argv);
     }
 
     /**
-     * Whether a filter can be interpreted as a pattern at all. A filter carrying
-     * unescaped backslashes — a fully qualified class name pasted as-is, for
-     * instance — is not a valid pattern and matches nothing.
+     * Normalize PostgreSQL boolean values returned by PDO across PHP/driver
+     * configurations (bool, 't'/'f', 'true'/'false', '1'/'0', 1/0).
      */
-    public static function patternIsUsable(string $pattern): bool
+    public static function normalizeBool(mixed $value): ?bool
     {
-        // Compiling is what is being asked about, so the answer is "not false",
-        // not the truthiness of the match count: a valid pattern that matches an
-        // empty subject returns 0, which is perfectly usable.
-        return @preg_match(self::asRegularExpression($pattern), '') !== false;
-    }
-
-    /** The pattern as PHPUnit would compile it: wrapped and case-insensitive when it
-     * begins with an alphanumeric character, or when it is not a delimited pattern
-     * at all. */
-    private static function asRegularExpression(string $pattern): string
-    {
-        $first = substr($pattern, 0, 1);
-
-        if (($first !== '' && preg_match('/[a-zA-Z0-9]/', $first) === 1) || @preg_match($pattern, '') === false) {
-            return sprintf('{%s}i', $pattern);
+        if (is_bool($value)) {
+            return $value;
         }
 
-        return $pattern;
-    }
-
-    /**
-     * Whether this invocation would run a destructive test, and therefore needs a
-     * target whose role holds DDL rights.
-     *
-     * Without any filter PHPUnit selects the whole suite, so every destructive
-     * test in it is selected; a filter selects one only when it matches, and an
-     * exclude filter takes it back out. When the arguments are not available at
-     * all the answer is "yes": an unreadable selection is treated as the
-     * dangerous one.
-     *
-     * Listing is the one exception, and it is not a weakening of the rule: a
-     * listing loads test classes and prints their names but runs no test body, so
-     * neither RefreshDatabase nor a `DROP TABLE` can execute. Tools that only need
-     * the suite's shape — the documentation drift checker asks PHPUnit for its
-     * test listing — must therefore keep working on a database whose role has no
-     * DDL rights. Identity and allowlist checks still apply in that mode.
-     *
-     * @param  list<string>  $tests
-     */
-    public static function selectionRequiresDdl(array $argv, array $tests = self::DESTRUCTIVE_TESTS): bool
-    {
-        if ($argv === []) {
-            return true;
+        if (is_int($value)) {
+            return match ($value) {
+                1 => true,
+                0 => false,
+                default => null,
+            };
         }
 
-        foreach (self::LISTING_OPTIONS as $listingOption) {
-            if (self::optionValue($argv, $listingOption) !== null) {
-                return false;
-            }
+        if (is_string($value)) {
+            return match (strtolower(trim($value))) {
+                't', 'true', '1', 'yes', 'on' => true,
+                'f', 'false', '0', 'no', 'off' => false,
+                default => null,
+            };
         }
 
-        $filter = self::optionValue($argv, '--filter');
-        $excludeFilter = self::optionValue($argv, '--exclude-filter');
-
-        // A filter this guard cannot interpret is treated as though it selects the
-        // destructive test, and an exclude filter it cannot interpret is treated as
-        // though it excludes nothing. Both directions fail closed: an unreadable
-        // selection can only produce a refusal, never a destructive run.
-        $filterUnreadable = $filter !== null && ! self::patternIsUsable($filter);
-        $excludeUnreadable = $excludeFilter !== null && ! self::patternIsUsable($excludeFilter);
-
-        foreach ($tests as $test) {
-            $selected = ($filter === null || $filterUnreadable || self::selects($filter, $test))
-                && ! ($excludeFilter !== null && ! $excludeUnreadable && self::selects($excludeFilter, $test));
-
-            if ($selected) {
-                return true;
-            }
-        }
-
-        return false;
+        return null;
     }
 
     /**
      * Decide whether this target may be used.
      *
-     * The probe is only reached once every name-based check has passed, so for a
-     * refused target it is never called — and a probe that is never called cannot
-     * touch a database.
+     * The probe is only reached once every name-based check has passed.
+     * Superuser roles (is_superuser !== false) are always rejected with no
+     * opt-out, even when $requireDdl is false.
      *
-     * @param  callable(string): array{ok: bool, identity?: ?string, ddl?: ?bool, error?: ?string}  $probe
-     * @param  bool  $requireDdl  whether the selection needs a role that can drop and create: true for a
-     *                            destructive test, false for the rest of the suite. The default is true, so
-     *                            a caller that says nothing gets the strict rule.
-     * @return array{ok: bool, identity: ?string, ddl: ?bool, problems: list<string>, probed: bool, ddl_required: bool}
+     * @param  callable(string): array{ok: bool, identity?: ?string, ddl?: mixed, is_superuser?: mixed, usr?: ?string, server_addr?: ?string, server_port?: mixed, error?: ?string}  $probe
+     * @return array{ok: bool, identity: ?string, ddl: ?bool, is_superuser: ?bool, problems: list<string>, probed: bool, ddl_required: bool}
      */
     public static function verdict(string $driver, string $database, callable $probe, bool $requireDdl = true): array
     {
@@ -304,7 +514,7 @@ final class DatabaseTargetGuard
         }
 
         if ($problems !== []) {
-            return ['ok' => false, 'identity' => null, 'ddl' => null, 'problems' => $problems, 'probed' => false, 'ddl_required' => $requireDdl];
+            return ['ok' => false, 'identity' => null, 'ddl' => null, 'is_superuser' => null, 'problems' => $problems, 'probed' => false, 'ddl_required' => $requireDdl];
         }
 
         $result = $probe($requested);
@@ -314,6 +524,7 @@ final class DatabaseTargetGuard
                 'ok' => false,
                 'identity' => null,
                 'ddl' => null,
+                'is_superuser' => null,
                 'problems' => ['the target could not be reached or verified: '.($result['error'] ?? 'the probe failed without saying why')],
                 'probed' => true,
                 'ddl_required' => $requireDdl,
@@ -327,6 +538,7 @@ final class DatabaseTargetGuard
                 'ok' => false,
                 'identity' => null,
                 'ddl' => null,
+                'is_superuser' => null,
                 'problems' => ['the connection reported no database identity, so the target could not be positively verified.'],
                 'probed' => true,
                 'ddl_required' => $requireDdl,
@@ -338,6 +550,7 @@ final class DatabaseTargetGuard
                 'ok' => false,
                 'identity' => $identity,
                 'ddl' => null,
+                'is_superuser' => null,
                 'problems' => [sprintf(
                     'the connection is open on "%s" while the requested database is "%s". Something overrode or '
                         .'cached the configuration; the guard refuses.',
@@ -349,15 +562,44 @@ final class DatabaseTargetGuard
             ];
         }
 
-        if ($requireDdl && ($result['ddl'] ?? false) !== true) {
+        $isSuperuser = array_key_exists('is_superuser', $result)
+            ? self::normalizeBool($result['is_superuser'])
+            : null;
+
+        if ($isSuperuser !== false) {
+            $reason = $isSuperuser === true
+                ? sprintf(
+                    'the role connected to "%s" is a PostgreSQL superuser (rolsuper = true). Guarded tests require a dedicated non-superuser database-owner role (NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS) owning the disposable test database and schema public.',
+                    $identity
+                )
+                : sprintf(
+                    'the superuser status (rolsuper) of the role connected to "%s" could not be positively verified as false; refusing fail-closed.',
+                    $identity
+                );
+
+            return [
+                'ok' => false,
+                'identity' => $identity,
+                'ddl' => self::normalizeBool($result['ddl'] ?? null),
+                'is_superuser' => $isSuperuser,
+                'problems' => [$reason],
+                'probed' => true,
+                'ddl_required' => $requireDdl,
+            ];
+        }
+
+        $ddl = self::normalizeBool($result['ddl'] ?? null);
+
+        if ($requireDdl && $ddl !== true) {
             return [
                 'ok' => false,
                 'identity' => $identity,
                 'ddl' => false,
+                'is_superuser' => false,
                 'problems' => [sprintf(
-                    'the role connected to "%s" cannot create objects in schema public, so the destructive setup '
-                        .'(migrate:fresh, DROP TABLE) could not run. Provision a disposable database whose role has '
-                        .'those rights; the guard does not work around this by using a different credential.',
+                    'the role connected to "%s" cannot create objects in schema public, so guarded PostgreSQL test execution '
+                        .'(migrate:fresh, DROP TABLE) is refused. Provision a disposable database owned by a non-superuser role with '
+                        .'DDL rights on schema public; the guard does not work around this.',
                     $identity
                 )],
                 'probed' => true,
@@ -368,10 +610,201 @@ final class DatabaseTargetGuard
         return [
             'ok' => true,
             'identity' => $identity,
-            'ddl' => ($result['ddl'] ?? null) === true,
+            'ddl' => $ddl === true,
+            'is_superuser' => false,
             'problems' => [],
             'probed' => true,
             'ddl_required' => $requireDdl,
         ];
+    }
+
+    /**
+     * Record the bootstrap-verified PostgreSQL target identity for runtime
+     * enforcement in TestCase::setUpTraits().
+     *
+     * @param  array{driver: string, db: string, usr: string, server_addr: ?string, server_port: ?int, is_superuser: bool}  $target
+     */
+    public static function recordVerifiedTarget(array $target): void
+    {
+        self::$verifiedTarget = $target;
+        self::$verifiedPdos = new \WeakMap();
+    }
+
+    /** Reset recorded target and WeakMap cache (for unit tests). */
+    public static function resetVerifiedTarget(): void
+    {
+        self::$verifiedTarget = null;
+        self::$verifiedPdos = null;
+    }
+
+    public static function hasVerifiedTarget(): bool
+    {
+        return self::$verifiedTarget !== null;
+    }
+
+    /**
+     * Return the currently recorded bootstrap-verified PostgreSQL target
+     * identity, or null if none is recorded.
+     *
+     * @return ?array{driver: string, db: string, usr: string, server_addr: ?string, server_port: ?int, is_superuser: bool}
+     */
+    public static function verifiedTarget(): ?array
+    {
+        return self::$verifiedTarget;
+    }
+
+    /**
+     * Pure comparison of a runtime connection identity row against the
+     * approved bootstrap target. Returns a list of problems (empty = match).
+     *
+     * Unix-domain sockets return NULL for inet_server_addr() and NULL/0 for
+     * inet_server_port(): a NULL runtime address is accepted ONLY if the
+     * bootstrap probe also observed NULL (never treated as a wildcard).
+     *
+     * @param  array{driver: string, db: string, usr: string, server_addr: ?string, server_port: ?int, is_superuser: bool}  $expected
+     * @param  array{driver?: mixed, db?: mixed, usr?: mixed, server_addr?: mixed, server_port?: mixed, is_superuser?: mixed}  $actual
+     * @return list<string>
+     */
+    public static function compareRuntimeIdentity(array $expected, array $actual): array
+    {
+        $problems = [];
+
+        $driver = is_string($actual['driver'] ?? null) ? trim($actual['driver']) : '';
+        if ($driver !== $expected['driver']) {
+            $problems[] = sprintf('runtime driver "%s" does not match approved "%s".', $driver, $expected['driver']);
+        }
+
+        $db = is_string($actual['db'] ?? null) ? trim($actual['db']) : '';
+        if ($db === '' || $db !== $expected['db']) {
+            $problems[] = sprintf('runtime database "%s" does not match approved "%s".', $db, $expected['db']);
+        }
+
+        $usr = is_string($actual['usr'] ?? null) ? trim($actual['usr']) : '';
+        if ($usr === '' || $usr !== $expected['usr']) {
+            $problems[] = sprintf('runtime user "%s" does not match approved "%s".', $usr, $expected['usr']);
+        }
+
+        $isSuperuser = array_key_exists('is_superuser', $actual)
+            ? self::normalizeBool($actual['is_superuser'])
+            : null;
+        if ($isSuperuser !== false) {
+            $problems[] = 'runtime connection is a PostgreSQL superuser or its rolsuper status could not be verified as false.';
+        }
+
+        $expectedAddr = $expected['server_addr'];
+        $rawActualAddr = $actual['server_addr'] ?? null;
+        $actualAddr = is_string($rawActualAddr) && trim($rawActualAddr) !== '' ? trim($rawActualAddr) : null;
+
+        if ($expectedAddr === null) {
+            if ($actualAddr !== null) {
+                $problems[] = sprintf('runtime server_addr "%s" does not match approved Unix-socket (null) endpoint.', $actualAddr);
+            }
+        } else {
+            if ($actualAddr === null || $actualAddr !== $expectedAddr) {
+                $problems[] = sprintf('runtime server_addr "%s" does not match approved "%s".', $actualAddr ?? 'null', $expectedAddr);
+            }
+        }
+
+        $expectedPort = $expected['server_port'];
+        $rawActualPort = $actual['server_port'] ?? null;
+        $actualPort = ($rawActualPort === null || $rawActualPort === '') ? null : (int) $rawActualPort;
+        if ($actualPort === 0) {
+            $actualPort = null;
+        }
+        $normExpectedPort = ($expectedPort === null || $expectedPort === 0) ? null : (int) $expectedPort;
+
+        if ($normExpectedPort === null) {
+            if ($actualPort !== null) {
+                $problems[] = sprintf('runtime server_port "%d" does not match approved Unix-socket (null) port.', $actualPort);
+            }
+        } else {
+            if ($actualPort === null || $actualPort !== $normExpectedPort) {
+                $problems[] = sprintf('runtime server_port "%s" does not match approved "%d".', $actualPort === null ? 'null' : (string) $actualPort, $normExpectedPort);
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Verify that every actual runtime PDO connection matches the bootstrap's
+     * approved PostgreSQL target. Cached per exact PDO object in a WeakMap.
+     *
+     * No-op when no PostgreSQL guard target has been recorded (SQLite suites).
+     *
+     * @param  list<array{name: string, driver: string, pdo: object}>  $connections
+     * @param  callable(object): array{db?: mixed, usr?: mixed, server_addr?: mixed, server_port?: mixed, is_superuser?: mixed}  $identityResolver
+     */
+    public static function assertRuntimeConnectionsMatch(array $connections, callable $identityResolver): void
+    {
+        if (self::$verifiedTarget === null) {
+            return;
+        }
+
+        if ($connections === []) {
+            throw new \RuntimeException('DatabaseTargetGuard: no runtime database connections were provided for verification.');
+        }
+
+        self::$verifiedPdos ??= new \WeakMap();
+        $expected = self::$verifiedTarget;
+        $signature = self::targetSignature($expected);
+
+        foreach ($connections as $entry) {
+            $name = $entry['name'];
+            $driver = $entry['driver'];
+            $pdo = $entry['pdo'];
+
+            if (isset(self::$verifiedPdos[$pdo]) && self::$verifiedPdos[$pdo] === $signature) {
+                continue;
+            }
+
+            try {
+                $row = $identityResolver($pdo);
+            } catch (\Throwable $e) {
+                throw new \RuntimeException(
+                    sprintf('DatabaseTargetGuard: runtime identity query failed on connection "%s": %s', $name, $e->getMessage()),
+                    0,
+                    $e
+                );
+            }
+
+            if (! is_array($row) || $row === []) {
+                throw new \RuntimeException(
+                    sprintf('DatabaseTargetGuard: runtime identity query returned no identity fields on connection "%s".', $name)
+                );
+            }
+
+            $actual = $row;
+            $actual['driver'] = $driver;
+
+            $problems = self::compareRuntimeIdentity($expected, $actual);
+
+            if ($problems !== []) {
+                throw new \RuntimeException(
+                    sprintf(
+                        'DatabaseTargetGuard: runtime PDO identity mismatch on connection "%s": %s',
+                        $name,
+                        implode(' ', $problems)
+                    )
+                );
+            }
+
+            self::$verifiedPdos[$pdo] = $signature;
+        }
+    }
+
+    /**
+     * @param  array{driver: string, db: string, usr: string, server_addr: ?string, server_port: ?int, is_superuser: bool}  $target
+     */
+    private static function targetSignature(array $target): string
+    {
+        return implode('|', [
+            $target['driver'],
+            $target['db'],
+            $target['usr'],
+            $target['server_addr'] ?? '<unix>',
+            $target['server_port'] === null ? '<null>' : (string) $target['server_port'],
+            $target['is_superuser'] ? '1' : '0',
+        ]);
     }
 }

@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
@@ -208,6 +209,7 @@ class ScheduleTimestampTimezoneTest extends TestCase
     // -----------------------------------------------------------------------
 
     #[Test]
+    #[Group('pgsql-only')]
     public function the_active_postgres_connection_reports_utc(): void
     {
         $this->assertSame('pgsql', DB::connection()->getDriverName());

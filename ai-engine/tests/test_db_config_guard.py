@@ -6,7 +6,9 @@ Zero PostgreSQL connections are opened; `psycopg2.connect` is mocked wherever
 `get_connection()` is exercised.
 """
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -199,6 +201,104 @@ class TestAiEngineDbConfigGuard(unittest.TestCase):
         self.assertNotIn(secret_pw, body_text)
         self.assertNotIn("scheduling_system", body_text)
         self.assertNotIn("127.0.0.1", body_text)
+
+
+    def test_production_requires_verify_full_and_readable_ca_cert(self):
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".crt", delete=False) as tf:
+            tf.write("placeholder-ca-file-for-unit-test\n")
+            ca_path = tf.name
+
+        try:
+            prod_env = {
+                "APP_ENV": "production",
+                "DB_HOST": "db",
+                "DB_PORT": "5432",
+                "DB_DATABASE": "itfss_prod",
+                "DB_USERNAME": "itfss_prod_engine",
+                "DB_PASSWORD": "placeholder-password",
+                "DB_SSLMODE": "verify-full",
+                "DB_SSLROOTCERT": ca_path,
+            }
+            cfg = engine.resolve_db_config(prod_env)
+            self.assertEqual(cfg["sslmode"], "verify-full")
+            self.assertEqual(cfg["sslrootcert"], ca_path)
+
+            for bad_mode in ("", "disable", "allow", "prefer", "require", "verify-ca"):
+                with self.subTest(bad_mode=bad_mode):
+                    with self.assertRaises(engine.DatabaseConfigError):
+                        engine.resolve_db_config({**prod_env, "DB_SSLMODE": bad_mode})
+
+            for bad_ca in ("", "/nonexistent/path/to/ca.crt"):
+                with self.subTest(bad_ca=bad_ca):
+                    with self.assertRaises(engine.DatabaseConfigError):
+                        engine.resolve_db_config({**prod_env, "DB_SSLROOTCERT": bad_ca})
+
+            for url_key in ("DB_URL", "DATABASE_URL"):
+                with self.subTest(url_key=url_key):
+                    with self.assertRaises(engine.DatabaseConfigError):
+                        engine.resolve_db_config(
+                            {**prod_env, url_key: "postgresql://u:p@db:5432/itfss_prod?sslmode=disable"}
+                        )
+        finally:
+            if os.path.exists(ca_path):
+                os.unlink(ca_path)
+
+    def test_non_production_allows_prefer_without_ca_cert(self):
+        cfg = engine.resolve_db_config(self._valid_demo_env(APP_ENV="local", DB_SSLMODE="prefer"))
+        self.assertEqual(cfg["sslmode"], "prefer")
+        self.assertNotIn("sslrootcert", cfg)
+
+
+
+    def test_production_rejects_unix_socket_and_path_like_hosts_and_accepts_tcp_hosts(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".crt", delete=False) as handle:
+            handle.write("-----BEGIN CERTIFICATE-----\nplaceholder\n-----END CERTIFICATE-----\n")
+            ca_path = handle.name
+
+        try:
+            prod_env = {
+                "APP_ENV": "production",
+                "DB_HOST": "db",
+                "DB_PORT": "5432",
+                "DB_DATABASE": "itfss_prod",
+                "DB_USERNAME": "itfss_prod_engine",
+                "DB_PASSWORD": "placeholder-password",
+                "DB_SSLMODE": "verify-full",
+                "DB_SSLROOTCERT": ca_path,
+            }
+
+            for bad_host in (
+                "/var/run/postgresql",
+                "/tmp",
+                "@abstract-pg-socket",
+                "C:\\pgdata\\sock",
+                "../relative/sock",
+                "db,/var/run/postgresql",
+                "db,",
+                "db host",
+            ):
+                with self.subTest(bad_host=bad_host):
+                    with self.assertRaises(engine.DatabaseConfigError):
+                        engine.resolve_db_config({**prod_env, "DB_HOST": bad_host})
+
+            for good_host in (
+                "db",
+                "pg.internal.example",
+                "127.0.0.1",
+                "::1",
+                "[::1]",
+                "2001:db8::1",
+                "db1.internal,db2.internal",
+            ):
+                with self.subTest(good_host=good_host):
+                    cfg = engine.resolve_db_config({**prod_env, "DB_HOST": good_host})
+                    self.assertEqual(cfg["host"], good_host)
+                    self.assertEqual(cfg["sslmode"], "verify-full")
+        finally:
+            if os.path.exists(ca_path):
+                os.unlink(ca_path)
 
 
 if __name__ == "__main__":

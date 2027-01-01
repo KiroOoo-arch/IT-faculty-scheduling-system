@@ -9,6 +9,7 @@ use Database\Seeders\DepartmentSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -162,6 +163,7 @@ class DepartmentPreflightTest extends TestCase
     // ---------------------------------------------------------------------
 
     #[Test]
+    #[Group('pgsql-only')]
     public function it_fails_when_the_department_migrations_have_not_been_applied(): void
     {
         // Postgres applies DDL transactionally, so RefreshDatabase's rollback

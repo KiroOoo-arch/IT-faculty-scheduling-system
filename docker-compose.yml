@@ -35,6 +35,16 @@ services:
     image: postgres:17-alpine
     restart: unless-stopped
     logging: *default-logging
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/db.crt
+      - -c
+      - ssl_key_file=/run/secrets/db.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
     environment:
       POSTGRES_DB: ${DB_DATABASE:?DB_DATABASE must be set explicitly (never reuse local source database)}
       POSTGRES_USER: ${DB_BOOTSTRAP_USERNAME:?DB_BOOTSTRAP_USERNAME must be set}
@@ -49,6 +59,8 @@ services:
       - itfss_pgdata:/var/lib/postgresql/data
       - ./docker/postgres/01-provision-roles.sh:/docker-entrypoint-initdb.d/01-provision-roles.sh:ro
       - ./docker/postgres/tighten-engine-grants.sh:/usr/local/bin/itfss-tighten-engine-grants.sh:ro
+      - ${DB_TLS_CERT_PATH:?DB_TLS_CERT_PATH must point to the PostgreSQL server PEM certificate}:/run/secrets/db.crt:ro
+      - ${DB_TLS_KEY_PATH:?DB_TLS_KEY_PATH must point to the PostgreSQL server PEM private key}:/run/secrets/db.key:ro
     networks:
       - itfss_backend
     healthcheck:
@@ -66,11 +78,14 @@ services:
     logging: *default-logging
     mem_limit: 2g
     environment:
+      APP_ENV: production
       DB_HOST: db
       DB_PORT: "5432"
       DB_DATABASE: ${DB_DATABASE:?DB_DATABASE must be set}
       DB_USERNAME: ${DB_ENGINE_USERNAME:?DB_ENGINE_USERNAME must be set}
       DB_PASSWORD: ${DB_ENGINE_PASSWORD:?DB_ENGINE_PASSWORD must be set}
+      DB_SSLMODE: verify-full
+      DB_SSLROOTCERT: /etc/ssl/certs/itfss-internal-ca.crt
       AI_ENGINE_EXPECTED_DB: ${DB_DATABASE:?DB_DATABASE must be set}
       AI_ENGINE_EXPECTED_USER: ${DB_ENGINE_USERNAME:?DB_ENGINE_USERNAME must be set}
       AI_ENGINE_AUTH_TOKEN: ${AI_ENGINE_AUTH_TOKEN:?AI_ENGINE_AUTH_TOKEN must be set}
@@ -113,7 +128,8 @@ services:
       DB_DATABASE: ${DB_DATABASE:?DB_DATABASE must be set}
       DB_USERNAME: ${DB_API_USERNAME:?DB_API_USERNAME must be set}
       DB_PASSWORD: ${DB_API_PASSWORD:?DB_API_PASSWORD must be set}
-      DB_SSLMODE: prefer
+      DB_SSLMODE: verify-full
+      DB_SSLROOTCERT: /etc/ssl/certs/itfss-internal-ca.crt
       SESSION_DRIVER: database
       SESSION_SECURE_COOKIE: "true"
       CACHE_STORE: database

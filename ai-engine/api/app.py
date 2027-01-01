@@ -5,6 +5,7 @@ FastAPI service exposing the AI scheduling engine over HTTP.
 import hmac
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -55,6 +56,26 @@ FORBIDDEN_ROLES = frozenset({
 
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+_ALLOWED_SSLMODES = frozenset({"disable", "allow", "prefer", "require", "verify-ca", "verify-full"})
+_WINDOWS_DRIVE_HOST_RE = re.compile(r"^[A-Za-z]:(?!:)")
+
+
+def _assert_production_tcp_host(host: str) -> None:
+    """Reject Unix-socket and path-like DB_HOST values in production (F6)."""
+    for segment in host.split(","):
+        part = segment.strip()
+        if not part:
+            raise DatabaseConfigError("Production PostgreSQL DB_HOST must not contain empty host entries.")
+        if (
+            part.startswith(("/", "@", "\\"))
+            or "/" in part
+            or "\\" in part
+            or _WINDOWS_DRIVE_HOST_RE.match(part)
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in part)
+        ):
+            raise DatabaseConfigError(
+                "Production PostgreSQL TLS policy rejects Unix-socket and path-like DB_HOST values; configure a TCP hostname or IP address."
+            )
 
 LIVE_IDENTITY_SQL = (
     "SELECT current_database() AS db, current_user AS usr, "
@@ -89,11 +110,14 @@ def resolve_db_config(env: Mapping[str, str] | None = None) -> dict[str, str]:
     source = os.environ if env is None else env
     demo_mode = _is_demo_mode(source)
 
+    app_env = (source.get("APP_ENV") or source.get("AI_ENGINE_ENV") or "").strip().lower()
+    is_production = app_env == "production"
+
     db_url = (source.get("DB_URL") or "").strip()
     database_url = (source.get("DATABASE_URL") or "").strip()
-    if demo_mode and (db_url or database_url):
+    if (demo_mode or is_production) and (db_url or database_url):
         raise DatabaseConfigError(
-            "DB_URL and DATABASE_URL overrides must be unset or empty in Track A demo mode."
+            "DB_URL and DATABASE_URL overrides must be unset or empty in production or Track A demo mode."
         )
 
     host = (source.get("DB_HOST") or "127.0.0.1").strip()
@@ -158,13 +182,39 @@ def resolve_db_config(env: Mapping[str, str] | None = None) -> dict[str, str]:
                 "Configured DB_USERNAME does not match AI_ENGINE_EXPECTED_USER."
             )
 
-    return {
+    sslmode = (source.get("DB_SSLMODE") or "").strip().lower()
+    sslrootcert = (source.get("DB_SSLROOTCERT") or "").strip()
+
+    if is_production:
+        _assert_production_tcp_host(host)
+        if sslmode != "verify-full":
+            raise DatabaseConfigError(
+                "Production PostgreSQL connections require DB_SSLMODE=verify-full; weaker or unset TLS modes are refused."
+            )
+        if not sslrootcert:
+            raise DatabaseConfigError(
+                "Production PostgreSQL TLS requires a non-empty DB_SSLROOTCERT path to a trusted CA certificate."
+            )
+        if not os.path.isfile(sslrootcert) or not os.access(sslrootcert, os.R_OK):
+            raise DatabaseConfigError(
+                "Production PostgreSQL TLS requires DB_SSLROOTCERT to point to an existing, readable CA certificate file."
+            )
+    elif sslmode and sslmode not in _ALLOWED_SSLMODES:
+        raise DatabaseConfigError("DB_SSLMODE must be a valid libpq sslmode value.")
+
+    cfg = {
         "host": host,
         "port": str(port_num),
         "dbname": dbname,
         "user": user,
         "password": password,
     }
+    if sslmode:
+        cfg["sslmode"] = sslmode
+    if sslrootcert:
+        cfg["sslrootcert"] = sslrootcert
+
+    return cfg
 
 
 def _normalize_pg_bool(value) -> bool | None:

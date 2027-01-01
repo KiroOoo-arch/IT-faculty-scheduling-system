@@ -59,3 +59,7 @@ SEC-URGENT-*.md
 /git-recovery-fsck.txt
 /fix_batch.py
 /new_section.b64
+
+# Python bytecode cache
+__pycache__/
+*.pyc

@@ -23,9 +23,10 @@
 #   3. DB_API_USERNAME: non-superuser, non-owning Laravel API runtime role
 #      with DML and sequence privileges only (no DDL, no TRUNCATE).
 #   4. DB_ENGINE_USERNAME: non-superuser, non-owning Python AI engine runtime
-#      role with read-only SELECT privileges only. Run
+#      role provisioned fail-closed with CONNECT + schema USAGE only (no
+#      table-wide or default SELECT grants). Operators MUST run
 #      `/usr/local/bin/itfss-tighten-engine-grants.sh` as DB_MIGRATOR_USERNAME
-#      after migrations to restrict SELECT strictly to the 12 scheduling tables.
+#      after migrations to grant SELECT strictly on the 12 scheduling tables.
 set -eu
 
 require_var() {
@@ -150,11 +151,12 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"mig_user" IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE :"mig_user" IN SCHEMA public
     GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO :"api_user";
 
+-- Provision DB_ENGINE_USERNAME fail-closed: CONNECT + schema USAGE only.
+-- Never grant broad table-wide or default SELECT privileges; run
+-- /usr/local/bin/itfss-tighten-engine-grants.sh after migrations to grant
+-- SELECT strictly on the 12 scheduling tables.
 GRANT CONNECT ON DATABASE :"db_name" TO :"eng_user";
 GRANT USAGE ON SCHEMA public TO :"eng_user";
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"eng_user";
-ALTER DEFAULT PRIVILEGES FOR ROLE :"mig_user" IN SCHEMA public
-    GRANT SELECT ON TABLES TO :"eng_user";
 
 -- secret-scan:allow-next — psql getenv variable reference for rotated random bootstrap password
 ALTER ROLE :"boot_user" WITH PASSWORD :'boot_rot_pass';

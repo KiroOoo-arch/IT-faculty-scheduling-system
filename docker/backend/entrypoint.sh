@@ -16,6 +16,33 @@ if [ "${APP_ENV:-production}" = "production" ] && [ "${APP_DEBUG:-false}" = "tru
     exit 2
 fi
 
+if [ "${APP_ENV:-production}" = "production" ] && [ "${DB_CONNECTION:-pgsql}" = "pgsql" ]; then
+    old_ifs="$IFS"
+    IFS=','
+    for db_host_part in $DB_HOST; do
+        case "$db_host_part" in
+            ""|/*|@*|*/*|*\\*|*[[:space:]]*|[A-Za-z]:|[A-Za-z]:[!:]*)
+                echo "FATAL: Production PostgreSQL DB_HOST must be a TCP hostname or IP address; Unix-socket and path-like hosts are refused." >&2
+                IFS="$old_ifs"
+                exit 2
+                ;;
+        esac
+    done
+    IFS="$old_ifs"
+    if [ -n "${DB_URL:-}" ] || [ -n "${DATABASE_URL:-}" ]; then
+        echo "FATAL: DB_URL and DATABASE_URL overrides are refused in production." >&2
+        exit 2
+    fi
+    if [ "${DB_SSLMODE:-}" != "verify-full" ]; then
+        echo "FATAL: Production PostgreSQL requires DB_SSLMODE=verify-full." >&2
+        exit 2
+    fi
+    if [ -z "${DB_SSLROOTCERT:-}" ] || [ ! -f "${DB_SSLROOTCERT}" ] || [ ! -r "${DB_SSLROOTCERT}" ]; then
+        echo "FATAL: Production PostgreSQL requires DB_SSLROOTCERT to point to a readable CA certificate file." >&2
+        exit 2
+    fi
+fi
+
 if [ -n "${AI_ENGINE_CA_BUNDLE:-}" ] && [ ! -r "${AI_ENGINE_CA_BUNDLE}" ]; then
     echo "FATAL: AI_ENGINE_CA_BUNDLE does not exist or is not readable." >&2
     exit 2

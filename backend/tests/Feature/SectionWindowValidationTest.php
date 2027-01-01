@@ -184,7 +184,10 @@ class SectionWindowValidationTest extends TestCase
 
         $this->section->refresh();
         $this->assertSame([1, 3, 5], $this->section->preferred_days);
-        $this->assertSame('08:00:00', $this->section->preferred_start_time);
+        $expectedStart = \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'sqlite'
+            ? '08:00'
+            : '08:00:00';
+        $this->assertSame($expectedStart, $this->section->preferred_start_time);
         // The untouched end of the window survives.
         $this->assertSame('17:00:00', $this->section->preferred_end_time);
     }
