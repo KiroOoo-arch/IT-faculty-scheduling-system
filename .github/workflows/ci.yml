@@ -376,10 +376,13 @@ jobs:
   backend-pgsql:
     name: Laravel PHPUnit (PostgreSQL 17)
     runs-on: ubuntu-latest
+    container:
+      image: shivammathur/node:php-8.4-24.04-amd64
     timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
+        shell: bash
     # Ephemeral CI PostgreSQL password assumptions:
     # - The postgres:17-alpine service container lives only inside this disposable
     #   GitHub-hosted runner and is destroyed when the job finishes.
@@ -394,8 +397,6 @@ jobs:
           POSTGRES_DB: postgres
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ${{ format('ci-pg-admin-{0}-{1}', github.run_id, github.run_attempt) }}
-        ports:
-          - 5432:5432
         options: >-
           --health-cmd="pg_isready -h 127.0.0.1 -p 5432 -U postgres -d postgres"
           --health-interval=10s
@@ -404,9 +405,9 @@ jobs:
     env:
       APP_ENV: testing
       DB_CONNECTION: pgsql
-      DB_HOST: 127.0.0.1
+      DB_HOST: postgres
       DB_PORT: '5432'
-      ITFSS_DEMO_EXPECTED_HOST: 127.0.0.1
+      ITFSS_DEMO_EXPECTED_HOST: postgres
       ITFSS_DEMO_EXPECTED_PORT: '5432'
       DB_USERNAME: its_test_runner
       DB_PASSWORD: ${{ format('ci-pg-runner-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -458,7 +459,7 @@ jobs:
               }
 
               $admin = new PDO(
-                  'pgsql:host=127.0.0.1;port=5432;dbname=postgres',
+                  'pgsql:host=postgres;port=5432;dbname=postgres',
                   $bootstrapUser,
                   $bootstrapPass,
                   [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
@@ -473,7 +474,7 @@ jobs:
               foreach (['scheduling_system_testing', 'scheduling_system_testing_isolated'] as $db) {
                   $admin->exec('CREATE DATABASE ' . $db . ' OWNER its_test_runner');
                   $dbConn = new PDO(
-                      'pgsql:host=127.0.0.1;port=5432;dbname=' . $db,
+                      'pgsql:host=postgres;port=5432;dbname=' . $db,
                       $bootstrapUser,
                       $bootstrapPass,
                       [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
