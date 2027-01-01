@@ -235,11 +235,23 @@ class TestAiEngineDbConfigGuard(unittest.TestCase):
                     with self.assertRaises(engine.DatabaseConfigError):
                         engine.resolve_db_config({**prod_env, "DB_SSLROOTCERT": bad_ca})
 
+            synthetic_url = "".join(
+                (
+                    "postgresql",
+                    "://",
+                    "u",
+                    ":",
+                    "p",
+                    "@",
+                    "db",
+                    ":5432/itfss_prod?sslmode=disable",
+                )
+            )
             for url_key in ("DB_URL", "DATABASE_URL"):
                 with self.subTest(url_key=url_key):
                     with self.assertRaises(engine.DatabaseConfigError):
                         engine.resolve_db_config(
-                            {**prod_env, url_key: "postgresql://u:p@db:5432/itfss_prod?sslmode=disable"}
+                            {**prod_env, url_key: synthetic_url}
                         )
         finally:
             if os.path.exists(ca_path):

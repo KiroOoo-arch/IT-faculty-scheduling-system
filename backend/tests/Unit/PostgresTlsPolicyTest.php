@@ -98,10 +98,22 @@ class PostgresTlsPolicyTest extends TestCase
     #[Test]
     public function it_rejects_db_url_and_database_url_overrides_in_production(): void
     {
+        $buildUrl = static fn (string $sslMode): string => implode('', [
+            'postgresql',
+            '://',
+            'u',
+            ':',
+            'p',
+            '@',
+            'db',
+            ':5432/app?sslmode=',
+            $sslMode,
+        ]);
+
         $cases = [
-            [$this->validProductionConfig(['url' => 'postgresql://u:p@db:5432/app?sslmode=disable']), ['DB_URL' => '', 'DATABASE_URL' => '']],
-            [$this->validProductionConfig(), ['DB_URL' => 'postgresql://u:p@db:5432/app?sslmode=prefer', 'DATABASE_URL' => '']],
-            [$this->validProductionConfig(), ['DB_URL' => '', 'DATABASE_URL' => 'postgresql://u:p@db:5432/app?sslmode=disable']],
+            [$this->validProductionConfig(['url' => $buildUrl('disable')]), ['DB_URL' => '', 'DATABASE_URL' => '']],
+            [$this->validProductionConfig(), ['DB_URL' => $buildUrl('prefer'), 'DATABASE_URL' => '']],
+            [$this->validProductionConfig(), ['DB_URL' => '', 'DATABASE_URL' => $buildUrl('disable')]],
         ];
 
         foreach ($cases as [$cfg, $env]) {

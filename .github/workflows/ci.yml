@@ -402,6 +402,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     env:
+      APP_ENV: testing
       DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
       DB_PORT: '5432'
