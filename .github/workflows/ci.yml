@@ -396,26 +396,8 @@ jobs:
       postgres:
         image: postgres:17-alpine
         entrypoint: /bin/sh
-        command: |-
-          -ec '
-          apk add --no-cache openssl
-          cert_dir="$(mktemp -d)"
-          trap "rm -rf ${cert_dir}" EXIT
-          mkdir -p /run/itfss-pg-ca /run/itfss-pg-tls
-          openssl req -new -newkey rsa:2048 -nodes -keyout "${cert_dir}/ca.key" -out "${cert_dir}/ca.csr" -subj "/CN=ITFSS CI PostgreSQL CA"
-          printf "%s\n" "basicConstraints=critical,CA:TRUE" "keyUsage=critical,keyCertSign,cRLSign" "subjectKeyIdentifier=hash" > "${cert_dir}/ca.ext"
-          openssl x509 -req -in "${cert_dir}/ca.csr" -signkey "${cert_dir}/ca.key" -out "${cert_dir}/ca.crt" -days 7 -sha256 -extfile "${cert_dir}/ca.ext"
-          openssl req -new -newkey rsa:2048 -nodes -keyout "${cert_dir}/server.key" -out "${cert_dir}/server.csr" -subj "/CN=postgres"
-          printf "%s\n" "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature,keyEncipherment" "extendedKeyUsage=serverAuth" "subjectAltName=DNS:postgres" > "${cert_dir}/server.ext"
-          openssl x509 -req -in "${cert_dir}/server.csr" -CA "${cert_dir}/ca.crt" -CAkey "${cert_dir}/ca.key" -CAcreateserial -out "${cert_dir}/server.crt" -days 7 -sha256 -extfile "${cert_dir}/server.ext"
-          install -m 0644 "${cert_dir}/ca.crt" /run/itfss-pg-ca/ca.crt
-          install -m 0644 "${cert_dir}/server.crt" /run/itfss-pg-tls/server.crt
-          install -m 0600 "${cert_dir}/server.key" /run/itfss-pg-tls/server.key
-          chown -R postgres:postgres /run/itfss-pg-tls
-          rm -rf "${cert_dir}"
-          trap - EXIT
-          exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/itfss-pg-tls/server.crt -c ssl_key_file=/run/itfss-pg-tls/server.key
-          '
+        command: >-
+          -ec "apk add --no-cache openssl; cert_dir=$(mktemp -d); trap 'rm -rf $cert_dir' EXIT; mkdir -p /run/itfss-pg-ca /run/itfss-pg-tls; openssl req -new -newkey rsa:2048 -nodes -keyout $cert_dir/ca.key -out $cert_dir/ca.csr -subj /CN=ITFSS-CI-PostgreSQL-CA; printf '%s\n' basicConstraints=critical,CA:TRUE keyUsage=critical,keyCertSign,cRLSign subjectKeyIdentifier=hash > $cert_dir/ca.ext; openssl x509 -req -in $cert_dir/ca.csr -signkey $cert_dir/ca.key -out $cert_dir/ca.crt -days 7 -sha256 -extfile $cert_dir/ca.ext; openssl req -new -newkey rsa:2048 -nodes -keyout $cert_dir/server.key -out $cert_dir/server.csr -subj /CN=postgres; printf '%s\n' basicConstraints=critical,CA:FALSE keyUsage=critical,digitalSignature,keyEncipherment extendedKeyUsage=serverAuth subjectAltName=DNS:postgres > $cert_dir/server.ext; openssl x509 -req -in $cert_dir/server.csr -CA $cert_dir/ca.crt -CAkey $cert_dir/ca.key -CAcreateserial -out $cert_dir/server.crt -days 7 -sha256 -extfile $cert_dir/server.ext; install -m 0644 $cert_dir/ca.crt /run/itfss-pg-ca/ca.crt; install -m 0644 $cert_dir/server.crt /run/itfss-pg-tls/server.crt; install -m 0600 $cert_dir/server.key /run/itfss-pg-tls/server.key; chown -R postgres:postgres /run/itfss-pg-tls; rm -rf $cert_dir; trap - EXIT; exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/itfss-pg-tls/server.crt -c ssl_key_file=/run/itfss-pg-tls/server.key"
         volumes:
           - itfss-pg-ci-ca:/run/itfss-pg-ca
         env:
