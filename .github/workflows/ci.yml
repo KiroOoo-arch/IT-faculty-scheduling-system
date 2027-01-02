@@ -482,7 +482,7 @@ jobs:
               );
               $assertTlsConnection = static function (PDO $connection): void {
                   $ssl = $connection->query('SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()')->fetchColumn();
-                  if ($ssl !== 't') {
+                  if (! in_array($ssl, [true, 1, '1', 't', 'true'], true)) {
                       throw new RuntimeException('Expected an encrypted PostgreSQL TLS session.');
                   }
               };
