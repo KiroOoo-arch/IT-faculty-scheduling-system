@@ -283,7 +283,7 @@ class DockerBackendEntrypointTest extends TestCase
                 'DB_HOST' => '127.0.0.1',
                 'DB_SSLMODE' => 'prefer',
                 'DB_SSLROOTCERT' => null,
-                $urlVar => 'postgresql://u:p@remote.db.example:5432/app?sslmode=disable',
+                $urlVar => 'postgresql://remote.db.example:5432/app?sslmode=disable',
             ]);
             $this->assertSame(2, $res['exitCode'], "Expected {$urlVar} override in local loopback to fail.");
         }

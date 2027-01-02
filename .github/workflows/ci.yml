@@ -378,21 +378,46 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: shivammathur/node:php-8.4-24.04-amd64
+      volumes:
+        - itfss-pg-ci-ca:/run/itfss-pg-ca:ro
     timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
         shell: bash
-    # Ephemeral CI PostgreSQL password assumptions:
-    # - The postgres:17-alpine service container lives only inside this disposable
-    #   GitHub-hosted runner and is destroyed when the job finishes.
-    # - Port 5432 is bound only inside the runner network (no external exposure).
-    # - Distinct run-specific values are derived per run/attempt for the bootstrap
-    #   admin role (postgres) and the non-superuser test role (its_test_runner),
-    #   with no credential reuse across runs and no secret printed to logs or artifacts.
+    # Ephemeral CI PostgreSQL credentials and TLS:
+    # - A short-lived CA and DNS:postgres server certificate are generated inside
+    #   the disposable service container at startup; the CA private key is deleted.
+    # - Only the public CA certificate is shared with this job through a named
+    #   Docker volume mounted read-only in the job container.
+    # - The server starts with TLS enabled; every PHP connection uses verify-full.
+    # - Run/attempt-specific passwords remain scoped to this disposable job.
     services:
       postgres:
         image: postgres:17-alpine
+        entrypoint: /bin/sh
+        command: |-
+          -ec '
+          apk add --no-cache openssl
+          cert_dir="$(mktemp -d)"
+          trap "rm -rf ${cert_dir}" EXIT
+          mkdir -p /run/itfss-pg-ca /run/itfss-pg-tls
+          openssl req -new -newkey rsa:2048 -nodes -keyout "${cert_dir}/ca.key" -out "${cert_dir}/ca.csr" -subj "/CN=ITFSS CI PostgreSQL CA"
+          printf "%s\n" "basicConstraints=critical,CA:TRUE" "keyUsage=critical,keyCertSign,cRLSign" "subjectKeyIdentifier=hash" > "${cert_dir}/ca.ext"
+          openssl x509 -req -in "${cert_dir}/ca.csr" -signkey "${cert_dir}/ca.key" -out "${cert_dir}/ca.crt" -days 7 -sha256 -extfile "${cert_dir}/ca.ext"
+          openssl req -new -newkey rsa:2048 -nodes -keyout "${cert_dir}/server.key" -out "${cert_dir}/server.csr" -subj "/CN=postgres"
+          printf "%s\n" "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature,keyEncipherment" "extendedKeyUsage=serverAuth" "subjectAltName=DNS:postgres" > "${cert_dir}/server.ext"
+          openssl x509 -req -in "${cert_dir}/server.csr" -CA "${cert_dir}/ca.crt" -CAkey "${cert_dir}/ca.key" -CAcreateserial -out "${cert_dir}/server.crt" -days 7 -sha256 -extfile "${cert_dir}/server.ext"
+          install -m 0644 "${cert_dir}/ca.crt" /run/itfss-pg-ca/ca.crt
+          install -m 0644 "${cert_dir}/server.crt" /run/itfss-pg-tls/server.crt
+          install -m 0600 "${cert_dir}/server.key" /run/itfss-pg-tls/server.key
+          chown -R postgres:postgres /run/itfss-pg-tls
+          rm -rf "${cert_dir}"
+          trap - EXIT
+          exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/itfss-pg-tls/server.crt -c ssl_key_file=/run/itfss-pg-tls/server.key
+          '
+        volumes:
+          - itfss-pg-ci-ca:/run/itfss-pg-ca
         env:
           POSTGRES_DB: postgres
           POSTGRES_USER: postgres
@@ -407,6 +432,8 @@ jobs:
       DB_CONNECTION: pgsql
       DB_HOST: postgres
       DB_PORT: '5432'
+      DB_SSLMODE: verify-full
+      DB_SSLROOTCERT: /run/itfss-pg-ca/ca.crt
       ITFSS_DEMO_EXPECTED_HOST: postgres
       ITFSS_DEMO_EXPECTED_PORT: '5432'
       DB_USERNAME: its_test_runner
@@ -447,6 +474,8 @@ jobs:
               $bootstrapPass = getenv('PG_BOOTSTRAP_PASSWORD');
               $runnerUser = getenv('DB_USERNAME');
               $runnerPass = getenv('DB_PASSWORD');
+              $sslMode = getenv('DB_SSLMODE');
+              $sslRootCert = getenv('DB_SSLROOTCERT');
 
               if (! is_string($bootstrapUser) || $bootstrapUser === '' || ! is_string($bootstrapPass) || $bootstrapPass === '') {
                   fwrite(STDERR, "Invalid PostgreSQL bootstrap credentials.\n");
@@ -458,12 +487,31 @@ jobs:
                   exit(1);
               }
 
+              if ($sslMode !== 'verify-full' || ! is_string($sslRootCert) || $sslRootCert === '' || ! is_readable($sslRootCert)) {
+                  fwrite(STDERR, "PostgreSQL bootstrap requires verify-full and a readable trusted CA certificate.\n");
+                  exit(1);
+              }
+
+              $dsnForDatabase = static fn (string $database): string => sprintf(
+                  'pgsql:host=postgres;port=5432;dbname=%s;sslmode=%s;sslrootcert=%s',
+                  $database,
+                  $sslMode,
+                  $sslRootCert
+              );
+              $assertTlsConnection = static function (PDO $connection): void {
+                  $ssl = $connection->query('SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()')->fetchColumn();
+                  if ($ssl !== 't') {
+                      throw new RuntimeException('Expected an encrypted PostgreSQL TLS session.');
+                  }
+              };
+
               $admin = new PDO(
-                  'pgsql:host=postgres;port=5432;dbname=postgres',
+                  $dsnForDatabase('postgres'),
                   $bootstrapUser,
                   $bootstrapPass,
                   [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
               );
+              $assertTlsConnection($admin);
 
               $quotedPass = $admin->quote($runnerPass);
               $admin->exec(
@@ -474,11 +522,12 @@ jobs:
               foreach (['scheduling_system_testing', 'scheduling_system_testing_isolated'] as $db) {
                   $admin->exec('CREATE DATABASE ' . $db . ' OWNER its_test_runner');
                   $dbConn = new PDO(
-                      'pgsql:host=postgres;port=5432;dbname=' . $db,
+                      $dsnForDatabase($db),
                       $bootstrapUser,
                       $bootstrapPass,
                       [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
                   );
+                  $assertTlsConnection($dbConn);
                   $dbConn->exec('ALTER SCHEMA public OWNER TO its_test_runner');
                   $dbConn->exec('GRANT USAGE, CREATE ON SCHEMA public TO its_test_runner');
               }

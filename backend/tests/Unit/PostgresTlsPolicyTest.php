@@ -98,17 +98,7 @@ class PostgresTlsPolicyTest extends TestCase
     #[Test]
     public function it_rejects_db_url_and_database_url_overrides_in_production(): void
     {
-        $buildUrl = static fn (string $sslMode): string => implode('', [
-            'postgresql',
-            '://',
-            'u',
-            ':',
-            'p',
-            '@',
-            'db',
-            ':5432/app?sslmode=',
-            $sslMode,
-        ]);
+        $buildUrl = static fn (string $sslMode): string => 'postgresql://db:5432/app?sslmode='.$sslMode;
 
         $cases = [
             [$this->validProductionConfig(['url' => $buildUrl('disable')]), ['DB_URL' => '', 'DATABASE_URL' => '']],
@@ -209,7 +199,7 @@ class PostgresTlsPolicyTest extends TestCase
             PostgresTlsPolicy::assertValid(
                 $this->validProductionConfig(),
                 $envName,
-                ['DB_URL' => 'postgresql://u:p@db:5432/app?sslmode=disable', 'DATABASE_URL' => ''],
+                ['DB_URL' => 'postgresql://db:5432/app?sslmode=disable', 'DATABASE_URL' => ''],
                 static fn (): bool => true
             );
             $this->fail("Expected DB_URL override to be rejected for APP_ENV='{$envName}'.");
@@ -353,7 +343,7 @@ class PostgresTlsPolicyTest extends TestCase
     #[Test]
     public function it_rejects_url_overrides_on_loopback_in_local_and_testing(): void
     {
-        $syntheticUrl = 'postgresql://u:p@remote.db.example:5432/app?sslmode=disable';
+        $syntheticUrl = 'postgresql://remote.db.example:5432/app?sslmode=disable';
         $cases = [
             [['driver' => 'pgsql', 'host' => '127.0.0.1', 'url' => $syntheticUrl, 'sslmode' => 'prefer'], ['DB_URL' => '', 'DATABASE_URL' => '']],
             [['driver' => 'pgsql', 'host' => '127.0.0.1', 'url' => null, 'sslmode' => 'prefer'], ['DB_URL' => $syntheticUrl, 'DATABASE_URL' => '']],
