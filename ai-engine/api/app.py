@@ -57,24 +57,35 @@ FORBIDDEN_ROLES = frozenset({
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 _ALLOWED_SSLMODES = frozenset({"disable", "allow", "prefer", "require", "verify-ca", "verify-full"})
+_PHP_TRIM_CHARS = "\x00\t\n\x0b\r "
+_PHP_HOST_FORBIDDEN_CHAR_RE = re.compile(r"[\s\x00-\x1f\x7f]", re.ASCII)
 _WINDOWS_DRIVE_HOST_RE = re.compile(r"^[A-Za-z]:(?!:)")
+_LOOPBACK_IPV4_RE = re.compile(
+    r"^127\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\Z",
+    re.ASCII,
+)
 
 
-def _assert_production_tcp_host(host: str) -> None:
-    """Reject Unix-socket and path-like DB_HOST values in production (F6)."""
-    for segment in host.split(","):
-        part = segment.strip()
+def _assert_tcp_network_host(host: str) -> None:
+    """Reject Unix-socket, empty-entry, and path-like DB_HOST values when full TLS applies (F6)."""
+    trimmed = host.strip(_PHP_TRIM_CHARS)
+    if not trimmed:
+        raise DatabaseConfigError(
+            "DB_HOST is set but empty; configure a valid TCP host."
+        )
+    for segment in trimmed.split(","):
+        part = segment.strip(_PHP_TRIM_CHARS)
         if not part:
-            raise DatabaseConfigError("Production PostgreSQL DB_HOST must not contain empty host entries.")
+            raise DatabaseConfigError("PostgreSQL TLS policy rejects empty host entries in DB_HOST.")
         if (
             part.startswith(("/", "@", "\\"))
             or "/" in part
             or "\\" in part
             or _WINDOWS_DRIVE_HOST_RE.match(part)
-            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in part)
+            or _PHP_HOST_FORBIDDEN_CHAR_RE.search(part) is not None
         ):
             raise DatabaseConfigError(
-                "Production PostgreSQL TLS policy rejects Unix-socket and path-like DB_HOST values; configure a TCP hostname or IP address."
+                "PostgreSQL TLS policy rejects Unix-socket and path-like DB_HOST values; configure a TCP hostname or IP address."
             )
 
 LIVE_IDENTITY_SQL = (
@@ -98,36 +109,127 @@ def _is_demo_mode(env: Mapping[str, str]) -> bool:
     raise DatabaseConfigError("ITFSS_DEMO_MODE must be a valid boolean value.")
 
 
+_RELAXED_TLS_ENVIRONMENTS = frozenset({"local", "testing"})
+
+
+def _is_loopback_host(host: str) -> bool:
+    """
+    Return True iff a single host entry is a canonical loopback literal
+    matching `PostgresTlsPolicy::isLoopbackHost()`:
+    - `localhost` (case-insensitive, exact)
+    - strict four-octet IPv4 literal in `127.0.0.0/8` (decimal octets 0-255, no leading zeros)
+    - exact `::1` or `[::1]`
+
+    Performs no DNS resolution or network calls.
+    """
+    if _PHP_HOST_FORBIDDEN_CHAR_RE.search(host) is not None:
+        return False
+
+    lower = host.lower()
+    if lower in ("localhost", "::1", "[::1]"):
+        return True
+
+    match = _LOOPBACK_IPV4_RE.fullmatch(host)
+    if match is not None:
+        return all(int(octet) <= 255 for octet in match.groups())
+
+    return False
+
+
+def _is_loopback_host_list(host: str) -> bool:
+    """
+    Return True iff every comma-separated entry in `host` is a canonical
+    loopback literal, mirroring `PostgresTlsPolicy::isLoopbackHostList()`.
+    """
+    trimmed = host.strip(_PHP_TRIM_CHARS)
+    if not trimmed:
+        return False
+
+    for segment in trimmed.split(","):
+        part = segment.strip(_PHP_TRIM_CHARS)
+        if not part or not _is_loopback_host(part):
+            return False
+
+    return True
+
+
+def _requires_full_tls(source: Mapping[str, str], host: str) -> bool:
+    """
+    Fail-closed policy for PostgreSQL TLS enforcement (F-1).
+
+    Relaxed PostgreSQL TLS is permitted ONLY when ALL conditions hold:
+    1. Effective environment is explicitly `local` or `testing` (trimmed,
+       case-insensitive), with no conflict between `APP_ENV` and
+       `AI_ENGINE_ENV` and no explicitly empty variable falling through to
+       the other variable.
+    2. No non-empty `DB_URL` or `DATABASE_URL` override is present.
+    3. Every comma-separated entry in the effective `DB_HOST` is an
+       unambiguous loopback literal (`_is_loopback_host_list(host)`).
+
+    All other configurations enforce full PostgreSQL TLS (`verify-full`,
+    readable `DB_SSLROOTCERT`, TCP host validation, and URL override rejection).
+    """
+    has_app_env = "APP_ENV" in source and source["APP_ENV"] is not None
+    has_ai_env = "AI_ENGINE_ENV" in source and source["AI_ENGINE_ENV"] is not None
+    app_env = (source.get("APP_ENV") or "").strip().lower()
+    ai_env = (source.get("AI_ENGINE_ENV") or "").strip().lower()
+
+    if app_env and ai_env and app_env != ai_env:
+        raise DatabaseConfigError(
+            "Conflicting APP_ENV and AI_ENGINE_ENV values; configure a single consistent environment."
+        )
+
+    if (has_app_env and not app_env) or (has_ai_env and not ai_env):
+        return True
+
+    effective_env = app_env or ai_env
+    if effective_env not in _RELAXED_TLS_ENVIRONMENTS:
+        return True
+
+    db_url = (source.get("DB_URL") or "").strip()
+    database_url = (source.get("DATABASE_URL") or "").strip()
+    if db_url or database_url:
+        return True
+
+    return not _is_loopback_host_list(host)
+
+
 def resolve_db_config(env: Mapping[str, str] | None = None) -> dict[str, str]:
     """
     Resolve and validate PostgreSQL connection parameters fail-closed.
 
     Never falls back to `scheduling_system` or `postgres`. Refuses forbidden,
     default, or inconsistent database/role configuration before opening any
-    socket, and enforces explicit `AI_ENGINE_EXPECTED_DB` /
-    `AI_ENGINE_EXPECTED_USER` and empty `DB_URL`/`DATABASE_URL` in demo mode.
+    socket, enforces explicit `AI_ENGINE_EXPECTED_DB` /
+    `AI_ENGINE_EXPECTED_USER` in demo mode, and requires full PostgreSQL TLS
+    (`verify-full` + readable CA) unless the environment is explicitly
+    `local`/`testing`, `DB_HOST` is strictly loopback, and no URL override is set.
     """
     source = os.environ if env is None else env
     demo_mode = _is_demo_mode(source)
 
-    app_env = (source.get("APP_ENV") or source.get("AI_ENGINE_ENV") or "").strip().lower()
-    is_production = app_env == "production"
-
-    db_url = (source.get("DB_URL") or "").strip()
-    database_url = (source.get("DATABASE_URL") or "").strip()
-    if (demo_mode or is_production) and (db_url or database_url):
-        raise DatabaseConfigError(
-            "DB_URL and DATABASE_URL overrides must be unset or empty in production or Track A demo mode."
-        )
-
-    host = (source.get("DB_HOST") or "127.0.0.1").strip()
+    if "DB_HOST" in source and source["DB_HOST"] is not None:
+        host = source["DB_HOST"].strip(_PHP_TRIM_CHARS)
+    else:
+        host = "127.0.0.1"
     port = (source.get("DB_PORT") or "5432").strip()
     dbname = (source.get("DB_DATABASE") or "").strip()
     user = (source.get("DB_USERNAME") or "").strip()
     password = source.get("DB_PASSWORD") or ""
 
+    requires_full_tls = _requires_full_tls(source, host)
+
+    db_url = (source.get("DB_URL") or "").strip()
+    database_url = (source.get("DATABASE_URL") or "").strip()
+    if (demo_mode or requires_full_tls) and (db_url or database_url):
+        raise DatabaseConfigError(
+            "PostgreSQL TLS policy rejects DB_URL and DATABASE_URL overrides; configure discrete DB_* variables."
+        )
+
     if not host:
-        raise DatabaseConfigError("DB_HOST must not be empty.")
+        raise DatabaseConfigError(
+            "DB_HOST is set but empty; configure a valid TCP host."
+        )
     try:
         port_num = int(port)
     except ValueError as exc:
@@ -185,19 +287,19 @@ def resolve_db_config(env: Mapping[str, str] | None = None) -> dict[str, str]:
     sslmode = (source.get("DB_SSLMODE") or "").strip().lower()
     sslrootcert = (source.get("DB_SSLROOTCERT") or "").strip()
 
-    if is_production:
-        _assert_production_tcp_host(host)
+    if requires_full_tls:
+        _assert_tcp_network_host(host)
         if sslmode != "verify-full":
             raise DatabaseConfigError(
-                "Production PostgreSQL connections require DB_SSLMODE=verify-full; weaker or unset TLS modes are refused."
+                "PostgreSQL TLS policy requires DB_SSLMODE=verify-full for this connection target; weaker or unset TLS modes are refused."
             )
         if not sslrootcert:
             raise DatabaseConfigError(
-                "Production PostgreSQL TLS requires a non-empty DB_SSLROOTCERT path to a trusted CA certificate."
+                "PostgreSQL TLS policy requires a non-empty DB_SSLROOTCERT path to a trusted CA certificate."
             )
         if not os.path.isfile(sslrootcert) or not os.access(sslrootcert, os.R_OK):
             raise DatabaseConfigError(
-                "Production PostgreSQL TLS requires DB_SSLROOTCERT to point to an existing, readable CA certificate file."
+                "PostgreSQL TLS policy requires DB_SSLROOTCERT to point to an existing, readable CA certificate file."
             )
     elif sslmode and sslmode not in _ALLOWED_SSLMODES:
         raise DatabaseConfigError("DB_SSLMODE must be a valid libpq sslmode value.")

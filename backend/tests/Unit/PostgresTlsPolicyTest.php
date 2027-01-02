@@ -140,9 +140,11 @@ class PostgresTlsPolicyTest extends TestCase
     }
 
     #[Test]
-    public function it_allows_prefer_without_ca_outside_production(): void
+    public function it_allows_prefer_without_ca_only_in_explicit_local_and_testing(): void
     {
-        foreach (['local', 'testing'] as $envName) {
+        foreach (['local', 'LOCAL', ' local ', 'testing', 'Testing', " \ttesting\n "] as $envName) {
+            $this->assertFalse(PostgresTlsPolicy::requiresProductionTls($envName));
+
             PostgresTlsPolicy::assertValid(
                 [
                     'driver' => 'pgsql',
@@ -155,6 +157,218 @@ class PostgresTlsPolicyTest extends TestCase
                 static fn (): bool => false
             );
             $this->addToAssertionCount(1);
+        }
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function productionEnforcedEnvironmentsProvider(): array
+    {
+        return [
+            'empty' => [''],
+            'whitespace' => ['   '],
+            'prod' => ['prod'],
+            'staging' => ['staging'],
+            'production' => ['production'],
+            'misspelled_produciton' => ['produciton'],
+            'unknown' => ['uat'],
+            'internal_space_local' => ['loc al'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('productionEnforcedEnvironmentsProvider')]
+    public function it_enforces_production_tls_policy_for_non_allowlisted_environments(string $envName): void
+    {
+        $this->assertTrue(PostgresTlsPolicy::requiresProductionTls($envName));
+
+        try {
+            PostgresTlsPolicy::assertValid(
+                $this->validProductionConfig(['sslmode' => 'prefer']),
+                $envName,
+                ['DB_URL' => '', 'DATABASE_URL' => ''],
+                static fn (): bool => true
+            );
+            $this->fail("Expected weak sslmode to be rejected for APP_ENV='{$envName}'.");
+        } catch (RuntimeException) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            PostgresTlsPolicy::assertValid(
+                $this->validProductionConfig(),
+                $envName,
+                ['DB_URL' => '', 'DATABASE_URL' => ''],
+                static fn (): bool => false
+            );
+            $this->fail("Expected unreadable CA cert to be rejected for APP_ENV='{$envName}'.");
+        } catch (RuntimeException) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            PostgresTlsPolicy::assertValid(
+                $this->validProductionConfig(),
+                $envName,
+                ['DB_URL' => 'postgresql://u:p@db:5432/app?sslmode=disable', 'DATABASE_URL' => ''],
+                static fn (): bool => true
+            );
+            $this->fail("Expected DB_URL override to be rejected for APP_ENV='{$envName}'.");
+        } catch (RuntimeException) {
+            $this->addToAssertionCount(1);
+        }
+
+        PostgresTlsPolicy::assertValid(
+            $this->validProductionConfig(),
+            $envName,
+            ['DB_URL' => '', 'DATABASE_URL' => ''],
+            static fn (): bool => true
+        );
+        $this->addToAssertionCount(1);
+    }
+
+    #[Test]
+    public function it_accepts_supported_loopback_hosts_with_weak_tls_in_local_and_testing(): void
+    {
+        $loopbackHosts = [
+            'localhost',
+            'LOCALHOST',
+            '127.0.0.1',
+            '127.0.0.2',
+            '127.255.255.254',
+            '::1',
+            '[::1]',
+            '127.0.0.1, localhost, ::1, [::1]',
+        ];
+
+        foreach (['local', 'testing'] as $envName) {
+            foreach ($loopbackHosts as $host) {
+                $this->assertTrue(PostgresTlsPolicy::isLoopbackHostList($host), "Expected '{$host}' to qualify as loopback.");
+                PostgresTlsPolicy::assertValid(
+                    [
+                        'driver' => 'pgsql',
+                        'host' => $host,
+                        'sslmode' => 'prefer',
+                        'sslrootcert' => null,
+                    ],
+                    $envName,
+                    ['DB_URL' => '', 'DATABASE_URL' => ''],
+                    static fn (): bool => false
+                );
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function nonLoopbackHostsProvider(): array
+    {
+        return [
+            'remote_hostname' => ['db.internal.example'],
+            'remote_ipv4' => ['10.0.0.15'],
+            'remote_public_ipv4' => ['198.51.100.10'],
+            'mixed_loopback_and_remote' => ['127.0.0.1,db.internal'],
+            'mixed_remote_and_loopback' => ['db.internal,localhost'],
+            'empty' => [''],
+            'comma_only' => [','],
+            'trailing_comma' => ['127.0.0.1,'],
+            'leading_comma' => [',127.0.0.1'],
+            'unix_socket' => ['/var/run/postgresql'],
+            'spoofed_ip_hostname' => ['127.0.0.1.evil.com'],
+            'spoofed_localhost_subdomain' => ['localhost.example'],
+            'hex_ipv4' => ['0x7f.0.0.1'],
+            'shorthand_ipv4' => ['127.1'],
+            'leading_zero_octet' => ['127.00.0.1'],
+            'out_of_range_octet' => ['127.0.0.256'],
+            'ipv4_mapped_ipv6' => ['::ffff:127.0.0.1'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('nonLoopbackHostsProvider')]
+    public function it_rejects_weak_tls_for_non_loopback_or_malformed_hosts_in_local_and_testing(string $host): void
+    {
+        $this->assertFalse(PostgresTlsPolicy::isLoopbackHostList($host), "Expected '{$host}' NOT to qualify as loopback.");
+
+        foreach (['local', 'testing'] as $envName) {
+            try {
+                PostgresTlsPolicy::assertValid(
+                    [
+                        'driver' => 'pgsql',
+                        'host' => $host,
+                        'sslmode' => 'prefer',
+                        'sslrootcert' => null,
+                    ],
+                    $envName,
+                    ['DB_URL' => '', 'DATABASE_URL' => ''],
+                    static fn (): bool => true
+                );
+                $this->fail("Expected weak TLS on host '{$host}' to be rejected in '{$envName}'.");
+            } catch (RuntimeException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
+    public function it_accepts_remote_host_with_valid_production_tls_in_local_and_testing(): void
+    {
+        foreach (['local', 'testing'] as $envName) {
+            foreach (['db.internal.example', '10.0.0.15'] as $remoteHost) {
+                PostgresTlsPolicy::assertValid(
+                    $this->validProductionConfig(['host' => $remoteHost]),
+                    $envName,
+                    ['DB_URL' => '', 'DATABASE_URL' => ''],
+                    static fn (string $path): bool => $path === '/etc/ssl/certs/itfss-internal-ca.crt'
+                );
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
+    public function it_rejects_weak_tls_on_loopback_in_production_staging_empty_and_unknown_envs(): void
+    {
+        foreach (['production', 'staging', 'prod', 'unknown', '', '   '] as $envName) {
+            foreach (['127.0.0.1', 'localhost', '::1', '[::1]'] as $loopbackHost) {
+                try {
+                    PostgresTlsPolicy::assertValid(
+                        [
+                            'driver' => 'pgsql',
+                            'host' => $loopbackHost,
+                            'sslmode' => 'prefer',
+                            'sslrootcert' => null,
+                        ],
+                        $envName,
+                        ['DB_URL' => '', 'DATABASE_URL' => ''],
+                        static fn (): bool => true
+                    );
+                    $this->fail("Expected weak TLS on loopback '{$loopbackHost}' to be rejected in '{$envName}'.");
+                } catch (RuntimeException) {
+                    $this->addToAssertionCount(1);
+                }
+            }
+        }
+    }
+
+    #[Test]
+    public function it_rejects_url_overrides_on_loopback_in_local_and_testing(): void
+    {
+        $syntheticUrl = 'postgresql://u:p@remote.db.example:5432/app?sslmode=disable';
+        $cases = [
+            [['driver' => 'pgsql', 'host' => '127.0.0.1', 'url' => $syntheticUrl, 'sslmode' => 'prefer'], ['DB_URL' => '', 'DATABASE_URL' => '']],
+            [['driver' => 'pgsql', 'host' => '127.0.0.1', 'url' => null, 'sslmode' => 'prefer'], ['DB_URL' => $syntheticUrl, 'DATABASE_URL' => '']],
+            [['driver' => 'pgsql', 'host' => 'localhost', 'url' => null, 'sslmode' => 'prefer'], ['DB_URL' => '', 'DATABASE_URL' => $syntheticUrl]],
+        ];
+
+        foreach (['local', 'testing'] as $envName) {
+            foreach ($cases as [$cfg, $env]) {
+                try {
+                    PostgresTlsPolicy::assertValid($cfg, $envName, $env, static fn (): bool => true);
+                    $this->fail("Expected URL override to be rejected in '{$envName}'.");
+                } catch (RuntimeException $e) {
+                    $this->assertStringNotContainsString('postgresql://', $e->getMessage());
+                }
+            }
         }
     }
 

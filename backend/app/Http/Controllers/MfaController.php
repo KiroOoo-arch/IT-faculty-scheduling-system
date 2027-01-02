@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\AccountThrottle;
 use App\Services\MfaChallengeKey;
 use App\Services\SecurityAuditLog;
+use App\Support\UserSessionRevoker;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -200,10 +201,11 @@ class MfaController extends Controller
             return $unavailable;
         }
 
-        // Enable MFA, record the consumed TOTP time-step, revoke every existing
-        // Sanctum token and issue the new recovery codes as one database
-        // transaction (SEC-P3-10D-A). Locking the user row serializes
-        // concurrent confirmations and prevents replay of the same TOTP step.
+        // Revoke existing database-backed sessions, enable MFA, record the
+        // consumed TOTP time-step, revoke every existing Sanctum token and
+        // issue the new recovery codes as one database transaction
+        // (SEC-P3-10D-A, F-3). Locking the user row serializes concurrent
+        // confirmations and prevents replay of the same TOTP step.
         $outcome = DB::transaction(function () use ($user, $validated) {
             $lockedUser = User::whereKey($user->id)->lockForUpdate()->first();
             if (! $lockedUser || $lockedUser->hasMfaEnabled() || ! $lockedUser->mfa_secret) {
@@ -221,6 +223,11 @@ class MfaController extends Controller
             if (! is_int($matchedStep)) {
                 return ['status' => 'invalid_code', 'codes' => []];
             }
+
+            // Revoke all existing database-backed sessions for this user BEFORE
+            // committing MFA enablement so a revocation failure rolls back the
+            // transaction and never leaves pre-MFA sessions alive (F-3).
+            UserSessionRevoker::revokeForUser($lockedUser->id);
 
             $lockedUser->mfa_last_totp_step = $matchedStep;
             $lockedUser->mfa_enabled_at = now();
@@ -245,14 +252,12 @@ class MfaController extends Controller
 
         $recoveryCodes = $outcome['codes'];
 
-        // Session termination, cache cleanup, audit logging and the response are
-        // deliberately outside the transaction: they take effect only once the
-        // enrollment write above has committed, and none of them is a database
-        // operation on the same connection.
+        // Current-request session invalidation, cache cleanup, audit logging and
+        // the response run after commit; database-backed session revocation for
+        // all of this user's sessions already completed inside the transaction
+        // above (F-3).
 
-        // Invalidate an existing stateful browser session for the same reason.
-        // This only affects the current request's session and does not delete
-        // unrelated users' sessions or session records.
+        // Invalidate the current stateful browser session for the same reason.
         if ($request->hasSession()) {
             Auth::guard('web')->logout();
             $request->session()->invalidate();
@@ -463,10 +468,12 @@ class MfaController extends Controller
                 }
 
                 // A recovery code is used when the authenticator itself is
-                // lost, so the credentials issued before it are retired and
-                // every device must authenticate again with the recovered
-                // factor. The TOTP branch below deliberately keeps them
-                // (SEC-P3-10B).
+                // lost, so all prior database-backed sessions and Sanctum
+                // tokens issued before it are retired inside this transaction
+                // before issuing the replacement token (SEC-P3-10B, F-3). A
+                // session-revocation failure rolls back recovery-code
+                // consumption and prevents token/session issuance.
+                UserSessionRevoker::revokeForUser($lockedUser->id);
                 $lockedUser->tokens()->delete();
 
                 return ['status' => 'issued', 'token' => $lockedUser->createToken('api-token')];
@@ -752,12 +759,17 @@ class MfaController extends Controller
             return $unavailable;
         }
 
-        // Consuming the recovery code (or re-verifying TOTP step), revoking the
-        // account's tokens, clearing the MFA state/step and deleting the recovery
-        // codes are one unit of work (SEC-P3-10D-A & SEC-RECOVER-MFA-06R).
-        // Locking the account row serializes disable against concurrent MFA
-        // verification token issuance.
-        $disableStatus = DB::transaction(function () use ($user, $recoveryCodeId, $useRecoveryCode, $code) {
+        // Capture the current browser session ID before entering the transaction
+        // so other database-backed sessions for this user are revoked atomically
+        // (when using the default connection) before MFA state is cleared (F-3).
+        $exceptSessionId = $request->hasSession() ? $request->session()->getId() : null;
+
+        // Consuming the recovery code (or re-verifying TOTP step), revoking other
+        // database sessions, revoking the account's tokens, clearing the MFA
+        // state/step and deleting the recovery codes are one unit of work
+        // (SEC-P3-10D-A, SEC-RECOVER-MFA-06R, F-3). Locking the account row
+        // serializes disable against concurrent MFA verification token issuance.
+        $disableStatus = DB::transaction(function () use ($user, $recoveryCodeId, $useRecoveryCode, $code, $exceptSessionId) {
             $lockedUser = User::whereKey($user->id)->lockForUpdate()->first();
             if (! $lockedUser || ! $lockedUser->hasMfaEnabled()) {
                 return 'not_enabled';
@@ -789,6 +801,13 @@ class MfaController extends Controller
                     return 'invalid_code';
                 }
             }
+
+            // Revoke all other database-backed sessions belonging to this user
+            // BEFORE revoking tokens or clearing MFA state so a revocation
+            // failure rolls back the transaction (F-3). The current session (if
+            // present) is excluded here and remains restricted by
+            // EnsureUserIsAdmin once MFA is disabled.
+            UserSessionRevoker::revokeForUser($lockedUser->id, $exceptSessionId);
 
             // Revoke every Sanctum personal access token this user holds.
             //

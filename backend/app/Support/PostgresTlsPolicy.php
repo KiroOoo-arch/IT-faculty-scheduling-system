@@ -21,14 +21,112 @@ use Throwable;
  * - `DB_URL` and `DATABASE_URL` overrides are rejected across all environment
  *   sources (`$_SERVER`, `$_ENV`, `getenv()`) in production so query-string
  *   parameters (e.g. `?sslmode=disable`) cannot bypass policy.
- * - Outside production (local development, isolated testing), weaker modes
- *   such as `prefer` remain permitted.
+ * - Relaxed TLS modes (such as `prefer`) are permitted ONLY when ALL of:
+ *     1. The normalized environment is explicitly `local` or `testing`.
+ *     2. No non-empty `DB_URL`, `DATABASE_URL`, or connection `url` override
+ *        is present.
+ *     3. Every comma-separated entry in `DB_HOST` is unambiguously loopback
+ *        (`localhost`, strict IPv4 `127.0.0.0/8` with no leading zeros,
+ *        `::1`, or `[::1]`; no DNS resolution).
+ *   All other combinations (including production on loopback, local/testing
+ *   targeting a remote host, mixed host lists, URL overrides, or any
+ *   missing/empty/unknown environment) fail closed under full production TLS.
+ *   This shared contract is mirrored in `docker/backend/entrypoint.sh`.
  *
  * Error messages never include passwords, credentials, DSNs, or connection URLs.
  */
 final class PostgresTlsPolicy
 {
     public const PRODUCTION_REQUIRED_SSLMODE = 'verify-full';
+
+    /** @var list<string> */
+    public const RELAXED_ENVIRONMENTS = ['local', 'testing'];
+
+    /**
+     * Return true when the given environment must enforce production TLS policy.
+     *
+     * Only explicit `local` and `testing` (trimmed, case-insensitive) allow
+     * relaxed PostgreSQL TLS; all other values fail closed.
+     */
+    public static function requiresProductionTls(string $appEnv): bool
+    {
+        return ! in_array(strtolower(trim($appEnv)), self::RELAXED_ENVIRONMENTS, true);
+    }
+
+    /**
+     * Return true iff every comma-separated host entry is a canonical loopback
+     * literal (mirrored in `docker/backend/entrypoint.sh`):
+     * - `localhost` (case-insensitive, exact)
+     * - strict IPv4 literal in `127.0.0.0/8` (4 decimal octets 0-255, no leading zeros)
+     * - exact `::1` or `[::1]`
+     *
+     * Rejects empty strings/entries, Unix sockets, paths, arbitrary hostnames,
+     * hex/shorthand IPv4 (`0x7f.0.0.1`, `127.1`), IPv4-mapped IPv6 (`::ffff:127.0.0.1`),
+     * and mixed loopback+remote lists. Performs no DNS resolution.
+     */
+    public static function isLoopbackHostList(string $host): bool
+    {
+        $trimmed = trim($host);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        foreach (explode(',', $trimmed) as $segment) {
+            $part = trim($segment);
+            if ($part === '' || ! self::isLoopbackHost($part)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function isLoopbackHost(string $host): bool
+    {
+        if (preg_match('/[\s\x00-\x1F\x7F]/', $host) === 1) {
+            return false;
+        }
+
+        $lower = strtolower($host);
+        if ($lower === 'localhost' || $lower === '::1' || $lower === '[::1]') {
+            return true;
+        }
+
+        if (preg_match('/^127\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$/', $host, $m) === 1) {
+            return ((int) $m[1] <= 255) && ((int) $m[2] <= 255) && ((int) $m[3] <= 255);
+        }
+
+        return false;
+    }
+
+    /**
+     * Return true only when relaxed PostgreSQL TLS is permitted: explicit
+     * `local`/`testing` environment, no URL override (`url`, `DB_URL`,
+     * `DATABASE_URL`), and unambiguously loopback `host`.
+     *
+     * @param  array<string, mixed>  $connectionConfig
+     * @param  array<string, mixed>|null  $env
+     */
+    public static function isRelaxedTlsPermitted(
+        array $connectionConfig,
+        string $appEnv,
+        ?array $env = null
+    ): bool {
+        if (self::requiresProductionTls($appEnv)) {
+            return false;
+        }
+
+        $configuredUrl = trim((string) ($connectionConfig['url'] ?? ''));
+        if (
+            $configuredUrl !== ''
+            || self::hasAnyNonEmptyEnvValue('DB_URL', $env)
+            || self::hasAnyNonEmptyEnvValue('DATABASE_URL', $env)
+        ) {
+            return false;
+        }
+
+        return self::isLoopbackHostList((string) ($connectionConfig['host'] ?? ''));
+    }
 
     /**
      * Validate PostgreSQL TLS settings for the active environment.
@@ -43,12 +141,12 @@ final class PostgresTlsPolicy
         ?array $env = null,
         ?callable $isReadableFile = null
     ): void {
-        if (strtolower(trim($appEnv)) !== 'production') {
+        $driver = strtolower(trim((string) ($connectionConfig['driver'] ?? '')));
+        if ($driver !== 'pgsql') {
             return;
         }
 
-        $driver = strtolower(trim((string) ($connectionConfig['driver'] ?? '')));
-        if ($driver !== 'pgsql') {
+        if (self::isRelaxedTlsPermitted($connectionConfig, $appEnv, $env)) {
             return;
         }
 
@@ -231,7 +329,7 @@ final class PostgresTlsPolicy
             try {
                 $liveDriver = $livePdo->getAttribute(PDO::ATTR_DRIVER_NAME);
             } catch (Throwable $e) {
-                if (strtolower(trim($appEnv)) === 'production') {
+                if (self::requiresProductionTls($appEnv)) {
                     throw new RuntimeException(
                         'PostgreSQL TLS policy could not inspect live PDO driver at runtime; refusing fail-closed.',
                         0,

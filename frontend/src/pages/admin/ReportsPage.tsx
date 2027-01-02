@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useAuth, API_BASE_URL, apiFetch } from '../../context/auth'
+import { formatRoomTypeLabel, summarizeRoomTypes } from '../../constants/roomTypes'
 
 type FacultyWorkload = {
   faculty_id: number
@@ -379,7 +380,7 @@ export default function ReportsPage() {
                       label: 'Rooms',
                       value: rooms.length,
                       valueClass: 'text-blue-600',
-                      detail: `${rooms.filter((r) => r.type === 'lecture').length} lecture, ${rooms.filter((r) => r.type === 'computer_lab').length} labs`,
+                      detail: summarizeRoomTypes(rooms),
                       cta: 'View room usage',
                     },
                     {
@@ -508,10 +509,10 @@ export default function ReportsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {rooms.sort((a, b) => b.booked_hours_per_week - a.booked_hours_per_week).map((r) => (
+                      {[...rooms].sort((a, b) => b.booked_hours_per_week - a.booked_hours_per_week).map((r) => (
                         <tr key={r.room_id} className="border-t border-gray-200 hover:bg-gray-50">
                           <td className="p-3 font-medium">{r.name}</td>
-                          <td className="p-3 capitalize">{r.type === 'computer_lab' ? 'Computer Lab' : 'Lecture'}</td>
+                          <td className="p-3">{formatRoomTypeLabel(r.type)}</td>
                           <td className="p-3 text-center">{r.capacity}</td>
                           <td className="p-3 text-center font-semibold">{r.booked_hours_per_week}h</td>
                           <td className="p-3">
