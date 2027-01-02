@@ -11,7 +11,9 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -25,6 +27,7 @@ use Tests\TestCase;
  */
 class SubjectClassificationTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     /**
@@ -57,12 +60,12 @@ class SubjectClassificationTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->it = Department::create(['code' => 'BIT', 'name' => 'Industrial Technology']);
         $this->electronics = Department::create(['code' => 'ELEC', 'name' => 'BindTech Electronics']);
@@ -126,6 +129,7 @@ class SubjectClassificationTest extends TestCase
     }
 
     #[Test]
+    #[Group('db-check-constraints')]
     public function the_database_refuses_a_classification_outside_the_three_review_outcomes(): void
     {
         $this->expectException(QueryException::class);
@@ -134,6 +138,7 @@ class SubjectClassificationTest extends TestCase
     }
 
     #[Test]
+    #[Group('db-check-constraints')]
     public function the_database_refuses_a_major_with_no_owning_department(): void
     {
         $this->expectException(QueryException::class);
@@ -142,6 +147,7 @@ class SubjectClassificationTest extends TestCase
     }
 
     #[Test]
+    #[Group('db-check-constraints')]
     public function the_database_refuses_a_minor_that_claims_an_owning_department(): void
     {
         $this->expectException(QueryException::class);

@@ -13,7 +13,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -33,6 +35,7 @@ use Tests\TestCase;
  */
 class ScheduleTimestampTimezoneTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private const FROZEN = '2026-03-15 09:00:00';
@@ -51,12 +54,17 @@ class ScheduleTimestampTimezoneTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        config([
+            'scheduling.ai_engine.url' => 'http://127.0.0.1:8001',
+            'scheduling.ai_engine.token' => 'test-ai-engine-bearer-placeholder',
+        ]);
+
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->section = Section::create([
             'name' => 'BSIT 2A',
@@ -130,6 +138,8 @@ class ScheduleTimestampTimezoneTest extends TestCase
                         'room_id' => $this->room->id,
                         'session_type' => 'lecture',
                         'day_of_week' => 1,
+                        'start_time' => '08:00',
+                        'end_time' => '10:00',
                         'start_hour' => 8,
                         'end_hour' => 10,
                         'is_scheduled' => true,
@@ -199,6 +209,7 @@ class ScheduleTimestampTimezoneTest extends TestCase
     // -----------------------------------------------------------------------
 
     #[Test]
+    #[Group('pgsql-only')]
     public function the_active_postgres_connection_reports_utc(): void
     {
         $this->assertSame('pgsql', DB::connection()->getDriverName());

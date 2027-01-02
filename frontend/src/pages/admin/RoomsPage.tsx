@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAuth, API_BASE_URL } from '../../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../../context/auth'
 import { Link } from 'react-router-dom'
 import { ROOM_TYPES } from '../../constants/roomTypes'
 
@@ -15,7 +15,7 @@ const emptyForm = { name: '', type: 'lecture', capacity: 30, status: 'available'
 const UNLOADED = Symbol('unloaded')
 
 async function requestRooms(authToken: string | null, signal: AbortSignal): Promise<Room[]> {
-  const response = await fetch(`${API_BASE_URL}/rooms`, {
+  const response = await apiFetch(`${API_BASE_URL}/rooms`, {
     headers: { Authorization: `Bearer ${authToken}` },
     signal,
   })
@@ -115,7 +115,7 @@ export default function RoomsPage() {
     try {
       const url = editingId ? `${API_BASE_URL}/rooms/${editingId}` : `${API_BASE_URL}/rooms`
       const method = editingId ? 'PUT' : 'POST'
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method,
         headers: {
           'Content-Type': 'application/json',
@@ -140,7 +140,7 @@ export default function RoomsPage() {
     if (!confirm('Delete this room? Its schedule sessions will also be removed.')) return
     const authHeaders = { Authorization: `Bearer ${token}`, Accept: 'application/json' }
     try {
-      let response = await fetch(`${API_BASE_URL}/rooms/${id}`, {
+      let response = await apiFetch(`${API_BASE_URL}/rooms/${id}`, {
         method: 'DELETE',
         headers: authHeaders,
       })
@@ -149,7 +149,7 @@ export default function RoomsPage() {
       if (response.status === 409) {
         const data = await response.json()
         if (!confirm(`${data.message}\n\nDelete anyway?`)) return
-        response = await fetch(`${API_BASE_URL}/rooms/${id}?force=1`, {
+        response = await apiFetch(`${API_BASE_URL}/rooms/${id}?force=1`, {
           method: 'DELETE',
           headers: authHeaders,
         })

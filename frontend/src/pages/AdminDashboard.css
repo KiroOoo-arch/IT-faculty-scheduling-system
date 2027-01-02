@@ -1,0 +1,453 @@
+/*
+ * ITFSS Track A — BIT/ELEC Technology Command Center (Version 2)
+ * Dashboard-only scoped stylesheet — Permanent Left Sidebar Edition.
+ *
+ * Every selector is strictly scoped under `.itfss-command-center` so zero
+ * global styles, tokens, other admin modules, login, or printable pages
+ * are affected.
+ *
+ * Note: Application UI palette (proposed, not claimed official LLCC specs):
+ *   Sidebar navy:       #10213F (Deep Navy)
+ *   Sidebar secondary:  #142B52
+ *   Primary action:     #2563EB (Electric Blue)
+ *   Electronics accent: #0F9D9A (Circuit Teal)
+ *   Technical highlight:#0EA5E9 (Cyan)
+ *   LLCC accent:        #E8B644 (Gold)
+ *   Main background:    #F4F7FB
+ *   Card surface:       #FFFFFF
+ *   Primary text:       #172033
+ *   Secondary text:     #64748B
+ */
+
+.itfss-command-center {
+  --cc-navy: #10213f;
+  --cc-navy-2: #142b52;
+  --cc-blue: #2563eb;
+  --cc-blue-hover: #1d4ed8;
+  --cc-teal: #0f9d9a;
+  --cc-cyan: #0ea5e9;
+  --cc-gold: #e8b644;
+  --cc-bg: #f4f7fb;
+  --cc-surface: #ffffff;
+  --cc-surface-subtle: #f8fafc;
+  --cc-border: #e2e8f0;
+  --cc-border-strong: #cbd5e1;
+  --cc-text: #172033;
+  --cc-text-muted: #64748b;
+
+  background-color: var(--cc-bg);
+  background-image: radial-gradient(rgba(16, 33, 63, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: var(--cc-text);
+  overflow-x: clip;
+}
+
+/* ── Application Shell ───────────────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-shell {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+}
+
+/* ── Permanent Left Sidebar & Mobile Drawer ──────────────────────────────── */
+.itfss-command-center .itfss-cc-sidebar {
+  width: 260px;
+  max-width: 85vw;
+  background: linear-gradient(180deg, #10213f 0%, #142b52 55%, #0d1b35 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  box-shadow: 4px 0 24px -16px rgba(10, 22, 44, 0.55);
+}
+
+.itfss-command-center .itfss-cc-sidebar-drawer {
+  position: relative;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.itfss-command-center .itfss-cc-sidebar-desktop {
+  display: none;
+}
+
+.itfss-command-center .itfss-cc-main-column {
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .itfss-command-center .itfss-cc-sidebar-desktop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    width: 260px;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .itfss-command-center .itfss-cc-main-column {
+    margin-left: 260px;
+    width: calc(100% - 260px);
+  }
+}
+
+/* Restrained split gold/blue/teal institutional-technical hairline */
+.itfss-command-center .itfss-cc-sidebar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--cc-gold) 0%,
+    var(--cc-gold) 30%,
+    var(--cc-blue) 30%,
+    var(--cc-blue) 70%,
+    var(--cc-teal) 70%,
+    var(--cc-teal) 100%
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Subtle architectural grid accent near sidebar top */
+.itfss-command-center .itfss-cc-sidebar-pattern {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 160px;
+  pointer-events: none;
+  opacity: 0.06;
+  background-image:
+    linear-gradient(to right, rgba(14, 165, 233, 0.9) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(14, 165, 233, 0.9) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.95) 0%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.95) 0%, transparent 100%);
+}
+
+.itfss-command-center .itfss-cc-seal-frame {
+  background: #ffffff;
+  border: 2px solid rgba(232, 182, 68, 0.6);
+  box-shadow: 0 3px 10px rgba(5, 13, 28, 0.35);
+}
+
+.itfss-command-center .itfss-cc-sidebar-section-label {
+  padding: 0 0.75rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(203, 213, 225, 0.62);
+}
+
+.itfss-command-center .itfss-cc-sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.62rem 0.75rem;
+  border-radius: 0.5rem;
+  color: #cbd5e1;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  text-decoration: none;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.itfss-command-center .itfss-cc-sidebar-link:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.itfss-command-center .itfss-cc-sidebar-link:focus-visible {
+  outline: 2px solid var(--cc-gold);
+  outline-offset: 2px;
+}
+
+.itfss-command-center .itfss-cc-sidebar-link-active {
+  background: var(--cc-blue);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px -2px rgba(37, 99, 235, 0.45);
+}
+
+.itfss-command-center .itfss-cc-sidebar-link-active:hover {
+  background: var(--cc-blue-hover);
+  color: #ffffff;
+}
+
+.itfss-command-center .itfss-cc-sidebar-logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f5f9;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.itfss-command-center .itfss-cc-sidebar-logout:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(232, 182, 68, 0.65);
+  color: #ffffff;
+}
+
+.itfss-command-center .itfss-cc-sidebar-logout:focus-visible {
+  outline: 2px solid var(--cc-gold);
+  outline-offset: 2px;
+}
+
+.itfss-command-center .itfss-cc-drawer-backdrop {
+  background: rgba(11, 23, 46, 0.58);
+  backdrop-filter: blur(2px);
+}
+
+/* ── Compact Sticky Topbar ───────────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-topbar {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--cc-border);
+  box-shadow: 0 1px 2px rgba(16, 33, 63, 0.04);
+}
+
+.itfss-command-center .itfss-cc-topbar-logout {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.38rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--cc-border-strong);
+  background: #ffffff;
+  color: var(--cc-navy);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.itfss-command-center .itfss-cc-topbar-logout:hover {
+  background: #f1f5f9;
+  border-color: var(--cc-navy);
+}
+
+.itfss-command-center .itfss-cc-topbar-logout:focus-visible {
+  outline: 2px solid var(--cc-blue);
+  outline-offset: 2px;
+}
+
+/* ── KPI Cards ───────────────────────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-kpi {
+  position: relative;
+  overflow: hidden;
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(16, 33, 63, 0.05);
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.itfss-command-center .itfss-cc-kpi:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -6px rgba(16, 33, 63, 0.12);
+  border-color: var(--cc-border-strong);
+}
+
+.itfss-command-center .itfss-cc-kpi-accent {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+}
+
+.itfss-command-center .itfss-cc-kpi-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+/* ── Panel & Schedule Cards ──────────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-panel {
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border);
+  border-radius: 0.875rem;
+  box-shadow: 0 2px 8px -2px rgba(16, 33, 63, 0.06);
+}
+
+.itfss-command-center .itfss-cc-panel-header-navy {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #10213f 0%, #142b52 100%);
+  border-bottom: 3px solid var(--cc-gold);
+}
+
+.itfss-command-center .itfss-cc-panel-header-navy::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  width: 34%;
+  height: 3px;
+  background: var(--cc-teal);
+  pointer-events: none;
+}
+
+.itfss-command-center .itfss-cc-card {
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border);
+  border-left-width: 4px;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(16, 33, 63, 0.05);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.itfss-command-center .itfss-cc-card:hover {
+  box-shadow: 0 6px 16px -8px rgba(16, 33, 63, 0.14);
+}
+
+.itfss-command-center .itfss-cc-program-bit {
+  border-left-color: var(--cc-blue);
+}
+
+.itfss-command-center .itfss-cc-program-elec {
+  border-left-color: var(--cc-teal);
+}
+
+.itfss-command-center .itfss-cc-program-default {
+  border-left-color: #94a3b8;
+}
+
+/* ── Section Divider Accent ──────────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-divider-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cc-navy);
+}
+
+.itfss-command-center .itfss-cc-divider-tag::before {
+  content: "";
+  display: inline-block;
+  width: 0.65rem;
+  height: 2px;
+  border-radius: 9999px;
+  background: var(--cc-blue);
+}
+
+/* ── Filter Bar & Form Controls ──────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-filter-bar {
+  background: var(--cc-surface-subtle);
+  border: 1px solid var(--cc-border);
+  border-radius: 0.75rem;
+}
+
+.itfss-command-center .itfss-cc-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: #ffffff;
+  border: 1px solid var(--cc-border-strong);
+  border-radius: 0.5rem;
+  padding: 0.45rem 1.85rem 0.45rem 0.65rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--cc-text);
+  line-height: 1.25rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.itfss-command-center .itfss-cc-select:hover {
+  border-color: #94a3b8;
+}
+
+.itfss-command-center .itfss-cc-select:focus-visible {
+  outline: none;
+  border-color: var(--cc-blue);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+/* ── Contained Responsive Table ──────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-top: 1px solid var(--cc-border);
+}
+
+.itfss-command-center .itfss-cc-table-wrap::-webkit-scrollbar {
+  height: 6px;
+}
+
+.itfss-command-center .itfss-cc-table-wrap::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.itfss-command-center .itfss-cc-table-wrap::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.itfss-command-center .itfss-cc-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.itfss-command-center .itfss-cc-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+}
+
+.itfss-command-center .itfss-cc-table thead th {
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--cc-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.itfss-command-center .itfss-cc-table tbody td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 0.8125rem;
+  color: var(--cc-text);
+  vertical-align: middle;
+}
+
+.itfss-command-center .itfss-cc-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.itfss-command-center .itfss-cc-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+/* ── Accessible Focus Utility ────────────────────────────────────────────── */
+.itfss-command-center .itfss-cc-btn-focus:focus-visible {
+  outline: 2px solid var(--cc-blue);
+  outline-offset: 2px;
+}

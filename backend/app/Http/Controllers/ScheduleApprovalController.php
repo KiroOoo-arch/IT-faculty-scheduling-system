@@ -395,7 +395,11 @@ class ScheduleApprovalController extends Controller
             $proposedSessions = $schedule->sessions->filter(
                 fn ($session) => (int) $session->faculty_id === (int) $facultyId
             );
-            $proposedMinutes = $this->mergedMinutesByDay($proposedSessions);
+            $termKey = $this->formatWorkloadTermKey(
+                $schedule->section?->academic_year,
+                $schedule->section?->semester_name
+            );
+            $proposedMinutes = $this->mergedMinutesByDay($proposedSessions, $termKey);
 
             $totalHours = ($existingMinutes + $proposedMinutes) / 60;
 
@@ -422,6 +426,7 @@ class ScheduleApprovalController extends Controller
         $section = $excludeSchedule->section;
         $academicYear = $section?->academic_year;
         $semester = $section?->semester_name;
+        $termKey = $this->formatWorkloadTermKey($academicYear, $semester);
 
         // publish() archives every other published/approved schedule in the
         // target's own section before marking the new one published, so those
@@ -435,23 +440,21 @@ class ScheduleApprovalController extends Controller
                 ->pluck('id')
             : collect();
 
-        $sessions = ScheduleSession::where('faculty_id', $faculty->id)
+        $sessions = ScheduleSession::with('schedule.section')
+            ->where('faculty_id', $faculty->id)
             ->whereNotIn('schedule_id', $archivedScheduleIds)
             ->whereHas('schedule', function ($q) use ($excludeSchedule, $academicYear, $semester) {
                 // `schedules` is keyed by `id`; the table has no `schedule_id`.
                 $q->where('id', '!=', $excludeSchedule->id)
-                  ->whereIn('status', ['approved', 'published']);
-
-                if ($academicYear !== null && $semester !== null) {
-                    $q->whereHas('section', function ($s) use ($academicYear, $semester) {
-                        $s->where('academic_year', $academicYear)
-                          ->where('semester_name', $semester);
-                    });
-                }
+                  ->whereIn('status', ['approved', 'published'])
+                  ->whereHas('section', function ($s) use ($academicYear, $semester) {
+                      $s->where('academic_year', $academicYear)
+                        ->where('semester_name', $semester);
+                  });
             })
             ->get();
 
-        return $this->mergedMinutesByDay($sessions);
+        return $this->mergedMinutesByDay($sessions, $termKey);
     }
 
 }

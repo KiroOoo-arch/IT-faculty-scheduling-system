@@ -702,6 +702,11 @@ def generate_schedule(section: dict, subjects: list, faculty: list, rooms: list,
         model.Maximize(sum(v["is_scheduled"] for v in session_vars.values()))
 
     solver = cp_model.CpSolver()
+    # Deterministic single-worker search eliminates multi-thread portfolio
+    # race non-determinism across runs while preserving the documented
+    # 15-second shared per-section budget.
+    solver.parameters.num_search_workers = 1
+    solver.parameters.random_seed = 42
     # One shared deadline covers both the primary and the quality solve, so
     # the two phases together never exceed the historical 15-second
     # per-section budget.

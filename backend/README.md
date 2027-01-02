@@ -159,22 +159,33 @@ reviews it through the API.
 `GET/PUT /api/settings` owns the midday break (`lunch_start`, `lunch_end`, `lunch_enabled`). It is a
 hard constraint in the solver, so it is read on every generation.
 
-## Commands
+## Commands (Track A Instructor Demo — Fresh Dedicated PostgreSQL Database)
 
-```bash
+> Always target a fresh dedicated demo database with a non-superuser runtime role. Never point
+> Track A at a legacy development database, a forbidden test database, or the preserved
+> MFA-enabled reference database (`itfss_demo_20261228`), and never run `DatabaseSeeder` or
+> `DemoDataSeeder` on a clean 24-section BIT/ELEC demo database.
+
+```powershell
 composer install
-cp .env.example .env      # set DB_CONNECTION=pgsql and the DB_* values
+Copy-Item .env.example .env      # configure local DB_* and AI_ENGINE_AUTH_TOKEN (never commit .env)
 php artisan key:generate
-php artisan migrate --seed
-php artisan serve         # http://127.0.0.1:8000
+php artisan config:clear
 
-php artisan test          # 289 passed, 1402 assertions
+# Supply DB_CONNECTION=pgsql, DB_HOST=127.0.0.1, DB_PORT=5432, DB_DATABASE=<fresh_demo_db>,
+# DB_USERNAME=<runtime_role>, DB_PASSWORD=<interactive>, DB_URL="", DATABASE_URL="",
+# ITFSS_DEMO_MODE=true, ITFSS_DEMO_EXPECTED_DB=<fresh_demo_db>, ITFSS_DEMO_EXPECTED_USER=<runtime_role>
+php artisan migrate
+php artisan db:seed --class=BitElecDemoPlaceholderSeeder
+php artisan departments:preflight
+php artisan demo:bootstrap-admin --expected-db=<fresh_demo_db> --expected-user=<runtime_role>
 
-# the same suite against an isolated database copy (no shared database is touched)
-./vendor/bin/phpunit -c phpunit.phase2_test.xml
+# Windows Laravel startup (use php.exe directly with max_execution_time=360 for batch generation;
+# do NOT use `php artisan serve` when running 16-section batches on Windows):
+php.exe -d max_execution_time=360 -S 127.0.0.1:8000 -t public vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php
 
-# optional realistic demo dataset (idempotent)
-php artisan db:seed --class=DemoDataSeeder
+# Isolated DB-free / SQLite Track A test suite (never contacts PostgreSQL):
+php -d extension=pdo_sqlite vendor\bin\phpunit -c phpunit.demo-sqlite.xml --do-not-cache-result
 ```
 
-See [`README.md`](../README.md) for full setup and the demo login.
+See [`README.md`](../README.md) and [`defense/04-DEMO-RUNBOOK.md`](../defense/04-DEMO-RUNBOOK.md) for the full Windows startup sequence and shutdown checklist.

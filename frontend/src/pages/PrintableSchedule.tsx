@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useAuth, API_BASE_URL } from '../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../context/auth'
 import { formatTime12h, formatTimeRange } from '../utils/time'
 import PrintLetterhead from '../components/PrintLetterhead'
 import ScheduleListTable from '../components/ScheduleListTable'
@@ -75,7 +75,7 @@ export default function PrintableSchedule() {
   useEffect(() => {
     if (!scheduleId) return
 
-    fetch(`${API_BASE_URL}/schedules/${scheduleId}`, {
+    apiFetch(`${API_BASE_URL}/schedules/${scheduleId}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     })
       .then((r) => { if (!r.ok) throw new Error('Failed to load schedule'); return r.json() })

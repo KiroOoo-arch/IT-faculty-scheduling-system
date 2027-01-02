@@ -1,47 +1,93 @@
-# ITFSS Production-Safe Four-Service Compose Stack (SEC-DEPLOY-VAL-01 Phase 3B)
+# ITFSS Production-Safe Four-Service Compose Stack (Milestone 2 Hardened)
 #
 # Architecture:
-#   1. db     — PostgreSQL 17 (internal network only, named volume, NO host port)
-#   2. engine — Python FastAPI + OR-Tools CP-SAT over mandatory TLS (internal only, NO host port)
-#   3. api    — Laravel 13 PHP-FPM (internal only, verifies engine TLS via mounted CA)
+#   1. db     — PostgreSQL 17 (backend internal only, named volume, NO host port)
+#   2. engine — Python FastAPI + OR-Tools CP-SAT over mandatory TLS (backend internal only, NO host port)
+#   3. api    — Laravel 13 PHP-FPM (backend internal + Caddy ingress only, NO host port)
 #   4. web    — Caddy 2 serving built React SPA + FastCGI proxy to api (publishes 80/443 only)
+#
+# Networks:
+#   - itfss_backend (internal: true): db, engine, api
+#   - itfss_ingress (internal: true, explicit subnet): web (static IP) <-> api ONLY
+#   - itfss_public  (bridge): web ONLY
 #
 # Safety guarantees:
 # - Fail-closed `${VAR:?...}` validation on all required credentials, domain, and TLS paths.
+# - Four-identity PostgreSQL model:
+#     * Bootstrap role (DB_BOOTSTRAP_*) runs ONLY on empty-volume initdb, rotates its
+#       password to a discarded random value, and sets NOLOGIN. Never passed to api/engine.
+#     * Migrator role (DB_MIGRATOR_*) owns DB/schema for explicit operator migrations only.
+#       Never passed to long-running api/engine containers.
+#     * API runtime role (DB_API_*) is non-superuser, non-owning, DML/sequence only.
+#     * Engine runtime role (DB_ENGINE_*) is non-superuser, non-owning, read-only SELECT.
 # - No automatic `php artisan migrate`, `php artisan db:seed`, or destructive DB commands.
-# - `itfss_internal` is `internal: true` so `db` and `engine` have no external routing.
+# - Bounded json-file log rotation on all four services (external aggregation/alerting
+#   remains separate operational-readiness work).
+
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
 
 services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *default-logging
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/db.crt
+      - -c
+      - ssl_key_file=/run/secrets/db.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
     environment:
       POSTGRES_DB: ${DB_DATABASE:?DB_DATABASE must be set explicitly (never reuse local source database)}
-      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME must be set}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?non-placeholder DB_PASSWORD must be set}
+      POSTGRES_USER: ${DB_BOOTSTRAP_USERNAME:?DB_BOOTSTRAP_USERNAME must be set}
+      POSTGRES_PASSWORD: ${DB_BOOTSTRAP_PASSWORD:?non-placeholder DB_BOOTSTRAP_PASSWORD must be set}
+      DB_MIGRATOR_USERNAME: ${DB_MIGRATOR_USERNAME:?DB_MIGRATOR_USERNAME must be set}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?DB_MIGRATOR_PASSWORD must be set}
+      DB_API_USERNAME: ${DB_API_USERNAME:?DB_API_USERNAME must be set}
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?DB_API_PASSWORD must be set}
+      DB_ENGINE_USERNAME: ${DB_ENGINE_USERNAME:?DB_ENGINE_USERNAME must be set}
+      DB_ENGINE_PASSWORD: ${DB_ENGINE_PASSWORD:?DB_ENGINE_PASSWORD must be set}
     volumes:
       - itfss_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/01-provision-roles.sh:/docker-entrypoint-initdb.d/01-provision-roles.sh:ro
+      - ./docker/postgres/tighten-engine-grants.sh:/usr/local/bin/itfss-tighten-engine-grants.sh:ro
+      - ${DB_TLS_CERT_PATH:?DB_TLS_CERT_PATH must point to the PostgreSQL server PEM certificate}:/run/secrets/db.crt:ro
+      - ${DB_TLS_KEY_PATH:?DB_TLS_KEY_PATH must point to the PostgreSQL server PEM private key}:/run/secrets/db.key:ro
     networks:
-      - itfss_internal
+      - itfss_backend
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test: ["CMD-SHELL", "pg_isready -U \"$$DB_API_USERNAME\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 10s
+      start_period: 15s
 
   engine:
     build:
       context: .
       dockerfile: docker/ai-engine/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 2g
     environment:
+      APP_ENV: production
       DB_HOST: db
       DB_PORT: "5432"
       DB_DATABASE: ${DB_DATABASE:?DB_DATABASE must be set}
-      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME must be set}
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      DB_USERNAME: ${DB_ENGINE_USERNAME:?DB_ENGINE_USERNAME must be set}
+      DB_PASSWORD: ${DB_ENGINE_PASSWORD:?DB_ENGINE_PASSWORD must be set}
+      DB_SSLMODE: verify-full
+      DB_SSLROOTCERT: /etc/ssl/certs/itfss-internal-ca.crt
+      AI_ENGINE_EXPECTED_DB: ${DB_DATABASE:?DB_DATABASE must be set}
+      AI_ENGINE_EXPECTED_USER: ${DB_ENGINE_USERNAME:?DB_ENGINE_USERNAME must be set}
       AI_ENGINE_AUTH_TOKEN: ${AI_ENGINE_AUTH_TOKEN:?AI_ENGINE_AUTH_TOKEN must be set}
       AI_ENGINE_HOST: 0.0.0.0
       AI_ENGINE_PORT: "8001"
@@ -54,7 +100,7 @@ services:
       - ${ENGINE_TLS_KEY_PATH:?ENGINE_TLS_KEY_PATH must point to the engine server PEM private key}:/run/secrets/engine.key:ro
       - ${TLS_CA_CERT_PATH:?TLS_CA_CERT_PATH must point to the internal CA PEM certificate}:/etc/ssl/certs/itfss-internal-ca.crt:ro
     networks:
-      - itfss_internal
+      - itfss_backend
     depends_on:
       db:
         condition: service_healthy
@@ -64,6 +110,7 @@ services:
       context: .
       dockerfile: docker/backend/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     environment:
       APP_NAME: "IT Faculty Scheduling System"
       APP_ENV: production
@@ -72,15 +119,17 @@ services:
       APP_URL: https://${APP_DOMAIN:?APP_DOMAIN must be set}
       FRONTEND_URL: https://${APP_DOMAIN:?APP_DOMAIN must be set}
       SANCTUM_STATEFUL_DOMAINS: ${APP_DOMAIN:?APP_DOMAIN must be set}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.10.2}
       LOG_CHANNEL: stderr
       LOG_LEVEL: warning
       DB_CONNECTION: pgsql
       DB_HOST: db
       DB_PORT: "5432"
       DB_DATABASE: ${DB_DATABASE:?DB_DATABASE must be set}
-      DB_USERNAME: ${DB_USERNAME:?DB_USERNAME must be set}
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
-      DB_SSLMODE: prefer
+      DB_USERNAME: ${DB_API_USERNAME:?DB_API_USERNAME must be set}
+      DB_PASSWORD: ${DB_API_PASSWORD:?DB_API_PASSWORD must be set}
+      DB_SSLMODE: verify-full
+      DB_SSLROOTCERT: /etc/ssl/certs/itfss-internal-ca.crt
       SESSION_DRIVER: database
       SESSION_SECURE_COOKIE: "true"
       CACHE_STORE: database
@@ -99,7 +148,8 @@ services:
     volumes:
       - ${TLS_CA_CERT_PATH:?TLS_CA_CERT_PATH must point to the internal CA PEM certificate}:/etc/ssl/certs/itfss-internal-ca.crt:ro
     networks:
-      - itfss_internal
+      - itfss_backend
+      - itfss_ingress
     depends_on:
       db:
         condition: service_healthy
@@ -113,6 +163,7 @@ services:
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN must be set}
     ports:
@@ -122,15 +173,21 @@ services:
       - itfss_caddy_data:/data
       - itfss_caddy_config:/config
     networks:
-      - itfss_public
-      - itfss_internal
+      itfss_public:
+      itfss_ingress:
+        ipv4_address: ${CADDY_INGRESS_IP:-172.30.10.2}
     depends_on:
       api:
         condition: service_healthy
 
 networks:
-  itfss_internal:
+  itfss_backend:
     internal: true
+  itfss_ingress:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${INGRESS_SUBNET:-172.30.10.0/29}
   itfss_public:
     driver: bridge
 

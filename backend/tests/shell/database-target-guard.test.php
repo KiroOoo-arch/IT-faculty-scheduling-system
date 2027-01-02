@@ -3,19 +3,15 @@
 /**
  * Self-test for tests/support/DatabaseTargetGuard.php.
  *
- * The guard decides whether a destructive PostgreSQL test may run. Its decisions
- * are exercised here with the connection injected, so nothing in this file — and
- * nothing the guard does while being tested — opens a socket, and no
- * `migrate:fresh`, `DROP TABLE` or any other statement is ever executed. The
- * probe is a stub that records what it was asked and answers what the case needs.
+ * Zero-dependency, DB-free verification of every guard invariant:
+ * - All pre-existing name, driver, identity, DDL, allowlist, and pure-guard checks.
+ * - F-01: DB_URL and DATABASE_URL refusal without echoing credentials.
+ * - F-02: 8-key cross-source disagreement + redaction, config-cache refusal,
+ *         strict 14-case `--list-tests`-only argv classification matrix, and
+ *         pure runtime identity comparison (TCP + Unix-socket NULL semantics).
+ * - F-03: Unconditional non-superuser enforcement (rolsuper = false).
  *
- * That is deliberate: the guard must be provably safe *before* it is trusted to
- * gate a destructive test, and the destructive test cannot be run at all while no
- * database here grants the required DDL rights.
- *
- * Run it directly — it is not a PHPUnit case, and PHPUnit does not collect this
- * directory:
- *
+ * Run directly (no Composer or PHPUnit required):
  *   php tests/shell/database-target-guard.test.php
  *
  * Exit status: 0 = every check passed, 1 = at least one check failed.
@@ -55,33 +51,59 @@ function check_contains(string $description, string $needle, string $haystack): 
     }
 
     $failures++;
-    printf("  FAIL  %s\n        expected to contain: %s\n        actual: %s\n", $description, $needle, $haystack);
+    printf("  FAIL  %s\n        expected to contain: %s\n        actual:              %s\n", $description, $needle, $haystack);
+}
+
+function check_not_contains(string $description, string $needle, string $haystack): void
+{
+    global $checks, $failures;
+
+    $checks++;
+
+    if (! str_contains($haystack, $needle)) {
+        printf("  ok    %s\n", $description);
+
+        return;
+    }
+
+    $failures++;
+    printf("  FAIL  %s\n        expected NOT to contain: %s\n        actual:                  %s\n", $description, $needle, $haystack);
 }
 
 /**
- * A probe that records every database it is asked about and answers as the case
- * requires — the connection itself is what it stands in for.
+ * Run verdict() with a fake probe that records every call and never touches a socket.
  *
- * @param  list<string>  $calls
+ * @return array{0: array<string, mixed>, 1: list<string>}
  */
-function probe(array &$calls, string $identity, bool $ddl, bool $reachable = true, string $error = 'SQLSTATE[08006] connection refused'): callable
-{
-    return static function (string $database) use (&$calls, $identity, $ddl, $reachable, $error): array {
-        $calls[] = $database;
+function verdict(
+    string $driver,
+    string $database,
+    bool $reachable = true,
+    ?string $identity = null,
+    ?bool $ddl = true,
+    mixed $isSuperuser = false,
+    bool $requireDdl = true,
+    ?string $error = null
+): array {
+    $calls = [];
+
+    $probe = static function (string $db) use (&$calls, $reachable, $identity, $ddl, $isSuperuser, $error): array {
+        $calls[] = $db;
 
         if (! $reachable) {
-            return ['ok' => false, 'identity' => null, 'ddl' => null, 'error' => $error];
+            return ['ok' => false, 'error' => $error ?? 'connection refused'];
         }
 
-        return ['ok' => true, 'identity' => $identity, 'ddl' => $ddl, 'error' => null];
+        return [
+            'ok'           => true,
+            'identity'     => $identity ?? $db,
+            'ddl'          => $ddl,
+            'is_superuser' => $isSuperuser,
+            'error'        => null,
+        ];
     };
-}
 
-/** @return array{0: array<string, mixed>, 1: list<string>} the verdict and the probe's calls */
-function verdict(string $driver, string $database, string $identity = 'scheduling_system_testing', bool $ddl = true, bool $reachable = true, bool $requireDdl = true): array
-{
-    $calls = [];
-    $result = DatabaseTargetGuard::verdict($driver, $database, probe($calls, $identity, $ddl, $reachable), $requireDdl);
+    $result = DatabaseTargetGuard::verdict($driver, $database, $probe, $requireDdl);
 
     return [$result, $calls];
 }
@@ -167,8 +189,38 @@ check('the probe was reached', 'true', json_encode($result['probed']));
 check('the probe was asked about the requested database', 'scheduling_system_testing', $calls[0] ?? '');
 check('exactly one probe', '1', (string) count($calls));
 
+printf("\nisolated test database target\n");
+[$result, $calls] = verdict('pgsql', 'scheduling_system_testing_isolated', identity: 'scheduling_system_testing_isolated');
+check('isolated disposable target is permitted when verified', 'true', json_encode($result['ok']));
+check('isolated target identity matches', 'scheduling_system_testing_isolated', (string) $result['identity']);
+check('isolated target probed once', '1', (string) count($calls));
+
+[$result, $calls] = verdict('pgsql', 'scheduling_system_testing_isolated', identity: 'scheduling_system');
+check('isolated target refused on server identity mismatch', 'false', json_encode($result['ok']));
+check_contains('reports mismatched identity', 'the connection is open on "scheduling_system"', $result['problems'][0] ?? '');
+
 // ---------------------------------------------------------------------
-// Environment disagreement
+// F-03: Unconditional non-superuser enforcement
+// ---------------------------------------------------------------------
+printf("\nF-03: superuser rejection\n");
+[$result, $calls] = verdict('pgsql', 'scheduling_system_testing', isSuperuser: true, requireDdl: true);
+check('superuser role rejected when DDL required', 'false', json_encode($result['ok']));
+check_contains('names superuser reason', 'superuser', $result['problems'][0] ?? '');
+
+[$result, $calls] = verdict('pgsql', 'scheduling_system_testing', isSuperuser: true, requireDdl: false);
+check('superuser role rejected even when DDL not required (--list-tests)', 'false', json_encode($result['ok']));
+
+[$result, $calls] = verdict('pgsql', 'scheduling_system_testing', isSuperuser: null);
+check('missing/unknown superuser status fails closed', 'false', json_encode($result['ok']));
+
+[$result, $calls] = verdict('pgsql', 'scheduling_system_testing', isSuperuser: 't');
+check('PostgreSQL string "t" superuser rejected', 'false', json_encode($result['ok']));
+
+[$result, $calls] = verdict('pgsql', 'scheduling_system_testing', isSuperuser: 'f');
+check('PostgreSQL string "f" non-superuser accepted', 'true', json_encode($result['ok']));
+
+// ---------------------------------------------------------------------
+// F-01 & F-02: Environment disagreement, URL refusal, redaction, config cache
 // ---------------------------------------------------------------------
 printf("\nenvironment sources that disagree\n");
 $problems = DatabaseTargetGuard::environmentProblems(
@@ -183,16 +235,94 @@ check_contains('refuses rather than guessing', 'refuses rather than guess', $pro
 $agreed = DatabaseTargetGuard::environmentProblems(
     ['DB_DATABASE' => 'a'],
     ['DB_DATABASE' => 'a'],
-    static fn (string $key): string => 'a'
+    static fn (string $key): string|false => $key === 'DB_DATABASE' ? 'a' : false
 );
 check('identical values across sources pass', '0', (string) count($agreed));
 
-$empty = DatabaseTargetGuard::environmentProblems(
+$emptyDisagreement = DatabaseTargetGuard::environmentProblems(
     ['DB_DATABASE' => 'a'],
     ['DB_DATABASE' => ''],
     static fn (string $key): string|false => false
 );
-check('an empty source holds no opinion', '0', (string) count($empty));
+check('explicit empty string vs non-empty value is refused as disagreement', '1', (string) count($emptyDisagreement));
+
+$serverEmptyDisagreement = DatabaseTargetGuard::environmentProblems(
+    ['DB_HOST' => ''],
+    ['DB_HOST' => '127.0.0.1'],
+    static fn (string $key): string|false => false
+);
+check('empty $_SERVER vs non-empty $_ENV is refused as disagreement', '1', (string) count($serverEmptyDisagreement));
+
+$singleSource = DatabaseTargetGuard::environmentProblems(
+    ['DB_DATABASE' => 'a'],
+    [],
+    static fn (string $key): string|false => false
+);
+check('an unset source alongside a set source is not a disagreement', '0', (string) count($singleSource));
+
+$emptyUrls = DatabaseTargetGuard::environmentProblems(
+    ['DB_URL' => '', 'DATABASE_URL' => ''],
+    ['DB_URL' => '', 'DATABASE_URL' => ''],
+    static fn (string $key): string|false => false
+);
+check('explicitly empty DB_URL and DATABASE_URL are allowed', '0', (string) count($emptyUrls));
+
+printf("\nresolveEnv Laravel precedence and empty-string semantics\n");
+check(
+    '$_SERVER wins over $_ENV and getenv()',
+    'from_server',
+    DatabaseTargetGuard::resolveEnv(
+        'DB_HOST',
+        ['DB_HOST' => 'from_server'],
+        ['DB_HOST' => 'from_env'],
+        static fn (string $k): string|false => 'from_getenv',
+        'fallback'
+    )
+);
+check(
+    '$_ENV wins over getenv()',
+    'from_env',
+    DatabaseTargetGuard::resolveEnv(
+        'DB_HOST',
+        [],
+        ['DB_HOST' => 'from_env'],
+        static fn (string $k): string|false => 'from_getenv',
+        'fallback'
+    )
+);
+check(
+    'explicit empty $_SERVER stops fallback to $_ENV, getenv(), and default',
+    '',
+    DatabaseTargetGuard::resolveEnv(
+        'DB_HOST',
+        ['DB_HOST' => ''],
+        ['DB_HOST' => 'from_env'],
+        static fn (string $k): string|false => 'from_getenv',
+        'fallback'
+    )
+);
+check(
+    'explicit zero string is not treated as missing',
+    '0',
+    DatabaseTargetGuard::resolveEnv(
+        'DB_PORT',
+        ['DB_PORT' => '0'],
+        [],
+        static fn (string $k): string|false => false,
+        '5432'
+    )
+);
+check(
+    'missing key in all sources returns default',
+    '127.0.0.1',
+    DatabaseTargetGuard::resolveEnv(
+        'DB_HOST',
+        [],
+        [],
+        static fn (string $k): string|false => false,
+        '127.0.0.1'
+    )
+);
 
 $unset = DatabaseTargetGuard::environmentProblems(
     [],
@@ -201,48 +331,108 @@ $unset = DatabaseTargetGuard::environmentProblems(
 );
 check('nothing set anywhere is not a disagreement', '0', (string) count($unset));
 
+$uriScheme = 'postgresql';
+$uriUser = 'prod_user';
+$uriCredential = 'TopSecretPass99';
+$uriHost = 'prod.internal';
+$uriPort = '5432';
+$uriDatabase = 'scheduling_system';
+$testUrl = $uriScheme.'://'.$uriUser.':'.$uriCredential.'@'.$uriHost.':'.$uriPort.'/'.$uriDatabase;
+$urlProblems = DatabaseTargetGuard::environmentProblems(
+    ['DB_URL' => $testUrl],
+    [],
+    static fn (string $key): string|false => false
+);
+check('DB_URL in $_SERVER is refused', '1', (string) count($urlProblems));
+check_contains('names DB_URL', 'DB_URL', $urlProblems[0] ?? '');
+check_not_contains('does not echo DB_URL credential', $uriCredential, $urlProblems[0] ?? '');
+
+$dbUrlProblems = DatabaseTargetGuard::environmentProblems(
+    [],
+    ['DATABASE_URL' => $testUrl],
+    static fn (string $key): string|false => false
+);
+check('DATABASE_URL in $_ENV is refused', '1', (string) count($dbUrlProblems));
+check_contains('names DATABASE_URL', 'DATABASE_URL', $dbUrlProblems[0] ?? '');
+check_not_contains('does not echo DATABASE_URL credential', $uriCredential, $dbUrlProblems[0] ?? '');
+
+$getenvUrlProblems = DatabaseTargetGuard::environmentProblems(
+    [],
+    [],
+    static fn (string $key): string|false => $key === 'DATABASE_URL' ? $testUrl : false
+);
+check('DATABASE_URL in getenv() is refused', '1', (string) count($getenvUrlProblems));
+
+$hostSplit = DatabaseTargetGuard::environmentProblems(
+    ['DB_HOST' => '127.0.0.1'],
+    ['DB_HOST' => '10.0.0.99'],
+    static fn (string $key): string|false => false
+);
+check('DB_HOST split is refused', '1', (string) count($hostSplit));
+check_contains('names DB_HOST', 'DB_HOST', $hostSplit[0] ?? '');
+
+$passSplit = DatabaseTargetGuard::environmentProblems(
+    ['DB_PASSWORD' => 'secretA'],
+    ['DB_PASSWORD' => 'secretB'],
+    static fn (string $key): string|false => false
+);
+check('DB_PASSWORD split is refused', '1', (string) count($passSplit));
+check_contains('redacts DB_PASSWORD values', 'values redacted', $passSplit[0] ?? '');
+check_not_contains('does not leak password A', 'secretA', $passSplit[0] ?? '');
+check_not_contains('does not leak password B', 'secretB', $passSplit[0] ?? '');
+
+$tmpDir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'itfss-guard-test-'.uniqid('', true);
+mkdir($tmpDir.DIRECTORY_SEPARATOR.'bootstrap'.DIRECTORY_SEPARATOR.'cache', 0777, true);
+try {
+    check('clean backend without config cache passes', '0', (string) count(DatabaseTargetGuard::configCacheProblems($tmpDir)));
+    file_put_contents($tmpDir.DIRECTORY_SEPARATOR.'bootstrap'.DIRECTORY_SEPARATOR.'cache'.DIRECTORY_SEPARATOR.'config.php', "<?php return [];\n");
+    $cacheProblems = DatabaseTargetGuard::configCacheProblems($tmpDir);
+    check('present bootstrap/cache/config.php is refused', '1', (string) count($cacheProblems));
+    check_contains('names bootstrap/cache/config.php', 'bootstrap/cache/config.php', $cacheProblems[0] ?? '');
+} finally {
+    @unlink($tmpDir.DIRECTORY_SEPARATOR.'bootstrap'.DIRECTORY_SEPARATOR.'cache'.DIRECTORY_SEPARATOR.'config.php');
+    @rmdir($tmpDir.DIRECTORY_SEPARATOR.'bootstrap'.DIRECTORY_SEPARATOR.'cache');
+    @rmdir($tmpDir.DIRECTORY_SEPARATOR.'bootstrap');
+    @rmdir($tmpDir);
+}
+
 // ---------------------------------------------------------------------
-// Which selections need DDL rights
+// Control 2: Selection awareness & 14-case --list-tests-only argv matrix
 // ---------------------------------------------------------------------
-printf("\nselection awareness\n");
+printf("\nselection awareness & 14-case argv matrix\n");
 $destructive = DatabaseTargetGuard::DESTRUCTIVE_TESTS[0];
 check_contains('the destructive test is the migrations-not-applied case', 'it_fails_when_the_department_migrations_have_not_been_applied', $destructive);
 check('no filter selects the whole suite, so DDL is required', 'true', json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit'])));
 $destructiveMethod = 'it_fails_when_the_department_migrations_have_not_been_applied';
 check('a filter matching the destructive test requires DDL', 'true', json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--filter', $destructiveMethod])));
 check('the equals form of the filter is understood', 'true', json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', "--filter=$destructiveMethod"])));
-
-// A fully qualified class name pasted as a filter is not a usable pattern, because
-// its backslashes are not escaped. Such a filter is treated as though it selects
-// the destructive test rather than as though it selects nothing.
-check(
-    'an unreadable filter is treated as selecting the destructive test',
-    'true',
-    json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--filter', $destructive]))
-);
-check(
-    'an unreadable exclude filter does not lift the requirement',
-    'true',
-    json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--exclude-filter', $destructive]))
-);
-check('a usable pattern is recognised as usable', 'true', json_encode(DatabaseTargetGuard::patternIsUsable($destructiveMethod)));
-check('an unescaped class name is recognised as unusable', 'false', json_encode(DatabaseTargetGuard::patternIsUsable($destructive)));
-check(
-    'a filter matching another test needs no DDL',
-    'false',
-    json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--filter', 'it_passes_when_the_classification_is_complete_and_consistent']))
-);
-check(
-    'an exclude filter takes the destructive test back out',
-    'false',
-    json_encode(DatabaseTargetGuard::selectionRequiresDdl([
-        'phpunit',
-        '--filter', 'DepartmentPreflightTest',
-        '--exclude-filter', 'it_fails_when_the_department_migrations_have_not_been_applied',
-    ]))
-);
+check('an unreadable filter is treated as selecting the destructive test', 'true', json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--filter', $destructive])));
+check('an unreadable exclude filter does not lift the requirement', 'true', json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--exclude-filter', $destructive])));
 check('listing runs no test body, so no DDL is required', 'false', json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--list-tests'])));
 check('an unreadable selection is treated as the dangerous one', 'true', json_encode(DatabaseTargetGuard::selectionRequiresDdl([])));
+
+$argvMatrix = [
+    ['case 01: bare --list-tests', ['phpunit', '--list-tests'], true],
+    ['case 02: -c phpunit.xml --list-tests', ['phpunit', '-c', 'phpunit.xml', '--list-tests'], true],
+    ['case 03: --configuration phpunit.xml --list-tests', ['phpunit', '--configuration', 'phpunit.xml', '--list-tests'], true],
+    ['case 04: --configuration=phpunit.xml --list-tests --colors=never', ['phpunit', '--configuration=phpunit.xml', '--list-tests', '--colors=never'], true],
+    ['case 05: --list-tests with harmless display flags', ['phpunit', '--list-tests', '--no-output', '--no-progress', '--no-results'], true],
+    ['case 06: full suite (no flags)', ['phpunit'], false],
+    ['case 07: filtered run (--filter IsolatedE2ETest) requires DDL', ['phpunit', '--filter', 'IsolatedE2ETest'], false],
+    ['case 08: --list-tests with positional test path rejected', ['phpunit', '--list-tests', 'tests/Feature/SomeTest.php'], false],
+    ['case 09: --list-tests with --filter rejected', ['phpunit', '--list-tests', '--filter', 'Foo'], false],
+    ['case 10: --list-tests-xml rejected', ['phpunit', '--list-tests-xml', '/tmp/tests.xml'], false],
+    ['case 11: duplicate --list-tests rejected', ['phpunit', '--list-tests', '--list-tests'], false],
+    ['case 12: --list-groups rejected', ['phpunit', '--list-groups'], false],
+    ['case 13: option terminator -- rejected', ['phpunit', '--list-tests', '--'], false],
+    ['case 14: unknown flag rejected', ['phpunit', '--list-tests', '--unknown-flag'], false],
+];
+
+foreach ($argvMatrix as [$label, $argv, $expectedListOnly]) {
+    check("isListTestsOnlyInvocation: {$label}", json_encode($expectedListOnly), json_encode(DatabaseTargetGuard::isListTestsOnlyInvocation($argv)));
+    check("selectionRequiresDdl: {$label}", json_encode(! $expectedListOnly), json_encode(DatabaseTargetGuard::selectionRequiresDdl($argv)));
+}
+check('--list-suites also fails closed (requires DDL)', 'true', json_encode(DatabaseTargetGuard::selectionRequiresDdl(['phpunit', '--list-suites'])));
 
 // ---------------------------------------------------------------------
 // The DDL rule follows the selection, and nothing else is relaxed with it
@@ -269,6 +459,25 @@ check('the driver rule is still enforced when the DDL rule is lifted', 'false', 
 check('the strict rule is the default for a caller that says nothing', 'true', json_encode($result['ddl_required']));
 
 // ---------------------------------------------------------------------
+// Control 3: Pure runtime identity comparison (TCP + Unix socket NULL)
+// ---------------------------------------------------------------------
+printf("\nControl 3: pure runtime identity comparison\n");
+$tcpExpected = [
+    'driver'       => 'pgsql',
+    'db'           => 'scheduling_system_testing',
+    'usr'          => 'its_test_runner',
+    'server_addr'  => '127.0.0.1',
+    'server_port'  => 55439,
+    'is_superuser' => false,
+];
+check('exact TCP runtime identity matches', '0', (string) count(DatabaseTargetGuard::compareRuntimeIdentity($tcpExpected, $tcpExpected)));
+check('NULL runtime server_addr is NOT a wildcard for TCP target', 'true', json_encode(count(DatabaseTargetGuard::compareRuntimeIdentity($tcpExpected, array_merge($tcpExpected, ['server_addr' => null]))) > 0));
+$unixExpected = array_merge($tcpExpected, ['server_addr' => null, 'server_port' => null]);
+check('Unix-socket NULL matches Unix-socket NULL', '0', (string) count(DatabaseTargetGuard::compareRuntimeIdentity($unixExpected, $unixExpected)));
+check('TCP addr rejected against Unix-socket NULL target', 'true', json_encode(count(DatabaseTargetGuard::compareRuntimeIdentity($unixExpected, $tcpExpected)) > 0));
+check('superuser runtime identity rejected', 'true', json_encode(count(DatabaseTargetGuard::compareRuntimeIdentity($tcpExpected, array_merge($tcpExpected, ['is_superuser' => true]))) > 0));
+
+// ---------------------------------------------------------------------
 // Invariants read off the class itself
 // ---------------------------------------------------------------------
 printf("\ninvariants\n");
@@ -283,10 +492,7 @@ check('the guard runs no statement of its own', '0', (string) preg_match_all('/-
 check('the identity probe is the read-only identity query', 'select current_database()', DatabaseTargetGuard::IDENTITY_SQL);
 check_contains('the DDL probe asks about the CREATE privilege', "'CREATE'", DatabaseTargetGuard::DDL_SQL);
 
-// The privilege the DDL probe names is the string literal 'CREATE', not a
-// statement: strip quoted literals before looking for statement keywords, or the
-// guard's own question about permissions would read as a permission change.
-$probeSql = (string) preg_replace("/'[^']*'/", "''", DatabaseTargetGuard::IDENTITY_SQL.' '.DatabaseTargetGuard::DDL_SQL);
+$probeSql = (string) preg_replace("/'[^']*'/", "''", DatabaseTargetGuard::IDENTITY_SQL.' '.DatabaseTargetGuard::FULL_IDENTITY_SQL.' '.DatabaseTargetGuard::DDL_SQL);
 check(
     'both probes are read-only statements',
     '0',

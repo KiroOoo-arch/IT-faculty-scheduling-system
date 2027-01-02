@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -32,6 +33,7 @@ use Tests\TestCase;
  */
 class SchedulePublicationCompletenessTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -55,12 +57,12 @@ class SchedulePublicationCompletenessTest extends TestCase
             'scheduling.ai_engine.token' => 'test-engine-token',
         ]);
 
-        $this->admin = User::create([
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@r001.test',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->section = Section::create([
             'name' => 'BSIT R001',

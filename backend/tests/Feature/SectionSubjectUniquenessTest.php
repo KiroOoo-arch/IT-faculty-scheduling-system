@@ -10,8 +10,10 @@ use Database\Seeders\DemoDataSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use ReflectionClass;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -30,6 +32,7 @@ use Tests\TestCase;
  */
 class SectionSubjectUniquenessTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     // -----------------------------------------------------------------------
@@ -209,6 +212,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
 
         $token = $admin->createToken('test')->plainTextToken;
 
@@ -237,6 +241,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
 
         $token = $admin->createToken('test')->plainTextToken;
 
@@ -603,6 +608,7 @@ class SectionSubjectUniquenessTest extends TestCase
     // -----------------------------------------------------------------------
 
     #[Test]
+    #[Group('sqlite-only')]
     public function store_returns_409_on_unique_violation_with_full_rollback(): void
     {
         if (DB::connection()->getDriverName() !== 'sqlite') {
@@ -615,6 +621,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
         $token = $admin->createToken('test')->plainTextToken;
 
         $subjectId = Subject::first()->id;
@@ -662,6 +669,7 @@ class SectionSubjectUniquenessTest extends TestCase
     }
 
     #[Test]
+    #[Group('sqlite-only')]
     public function update_returns_409_on_unique_violation_with_full_rollback(): void
     {
         if (DB::connection()->getDriverName() !== 'sqlite') {
@@ -674,6 +682,7 @@ class SectionSubjectUniquenessTest extends TestCase
 
         $admin = User::where('role', 'admin')->first();
         $this->assertNotNull($admin);
+        $this->enrollInMfa($admin);
         $token = $admin->createToken('test')->plainTextToken;
 
         // Create a section with a department so subject ownership checks pass.

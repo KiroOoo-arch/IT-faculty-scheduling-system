@@ -9,27 +9,39 @@
     suite at a shared or production database.
 
     Test selection is explicit and auditable: every Feature test file is listed
-    individually. Tests that require PostgreSQL-specific features (pgsql-only,
-    db-check-constraints groups) and IsolatedE2ETest (covered by
-    phpunit.temporary.xml) are excluded here.
+    individually. SQLite-only tests (sqlite-only group) and IsolatedE2ETest
+    (covered by phpunit.isolated.xml) are excluded here.
 
-    Destructive tests (RefreshDatabase: migrate:fresh, DROP TABLE ... CASCADE)
-    are included; the guard requires DDL rights for any selection that reaches
-    them. Non-destructive tests (DatabaseTransactions) are verified for
-    identity only and run against a role without DDL rights.
+    Fail-closed policy: non-empty DB_URL/DATABASE_URL overrides, cross-source
+    disagreement across all 8 DB_* keys, cached Laravel config, and PostgreSQL
+    superuser roles (rolsuper = true) are refused. DDL rights on schema public
+    are required for every guarded run except a positively identified
+    list-tests-only invocation classified by exact argv token parsing; unknown
+    shapes fail closed. TestCase::setUpTraits() also verifies Laravel's live
+    runtime write/read PDO identity before database traits run.
 -->
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="tests/bootstrap.laravel-integration.php"
          colors="true">
+    <groups>
+        <exclude>
+            <group>sqlite-only</group>
+        </exclude>
+    </groups>
     <testsuites>
         <testsuite name="Laravel Integration">
-            <!-- Excluded: IsolatedE2ETest (covered by phpunit.temporary.xml) -->
-            <!-- Excluded: ScheduleTimestampTimezoneTest (pgsql-only group) -->
-            <!-- Excluded: SubjectClassificationTest (db-check-constraints group) -->
+            <!-- Excluded: IsolatedE2ETest (covered by phpunit.isolated.xml) -->
+            <!-- Excluded: SectionSubjectMigrationLifecycleTest (sqlite-only group) -->
+            <!-- Excluded: ScheduleTimestampTimezoneTest (pgsql-only coverage in phpunit.xml) -->
+            <!-- Excluded: SubjectClassificationTest (db-check-constraints coverage in phpunit.xml) -->
             <file>tests/Feature/AccountThrottleTest.php</file>
             <file>tests/Feature/AuthLoginTest.php</file>
+            <file>tests/Feature/AuthLogoutTokenRevocationTest.php</file>
+            <file>tests/Feature/BitElecDemoPlaceholderSeederTest.php</file>
             <file>tests/Feature/BulkSubjectReviewTest.php</file>
+            <file>tests/Feature/DemoAdminBootstrapCommandTest.php</file>
+            <file>tests/Feature/DemoDatabaseGuardMiddlewareTest.php</file>
             <file>tests/Feature/DemoDatasetSeedTest.php</file>
             <file>tests/Feature/DepartmentNamingTest.php</file>
             <file>tests/Feature/DepartmentPreflightTest.php</file>
@@ -39,28 +51,33 @@
             <file>tests/Feature/FacultyScheduleReportTest.php</file>
             <file>tests/Feature/FacultyWorkloadReportTest.php</file>
             <file>tests/Feature/GenerationLogHistoryTest.php</file>
+            <file>tests/Feature/HealthReadinessTest.php</file>
             <file>tests/Feature/MasterDataDeletionTest.php</file>
             <file>tests/Feature/MfaChallengeKeyTest.php</file>
             <file>tests/Feature/MfaLifecycleChallengeInvalidationTest.php</file>
             <file>tests/Feature/MfaTest.php</file>
+            <file>tests/Feature/MfaTotpReplayProtectionTest.php</file>
             <file>tests/Feature/PublishedReferenceGuardTest.php</file>
             <file>tests/Feature/RecoveryCodeRegenerationAtomicityTest.php</file>
             <file>tests/Feature/RoomTypeVocabularyTest.php</file>
+            <file>tests/Feature/RouteRateLimiterIsolationTest.php</file>
             <file>tests/Feature/SanctumStatefulPreparationTest.php</file>
             <file>tests/Feature/SanctumTokenLifetimeTest.php</file>
-            <file>tests/Feature/ScheduleBatchGenerationTest.php</file>
+            <file>tests/Feature/ScheduleBatchResponseValidationTest.php</file>
             <file>tests/Feature/ScheduleDeleteLifecycleTest.php</file>
             <file>tests/Feature/ScheduleGenerationConflictTest.php</file>
             <file>tests/Feature/ScheduleGenerationSectionTest.php</file>
+            <file>tests/Feature/SchedulePublicationCompletenessTest.php</file>
             <file>tests/Feature/ScheduleSessionConflictTest.php</file>
             <file>tests/Feature/ScheduleSessionMultiSessionTest.php</file>
-            <file>tests/Feature/ScheduleTimeNormalizationTest.php</file>
-            <file>tests/Feature/SchedulingInputLockTest.php</file>
+            <file>tests/Feature/SectionDepartmentResolutionTest.php</file>
             <file>tests/Feature/SectionStudentCountTest.php</file>
             <file>tests/Feature/SectionSubjectMatchingTest.php</file>
+            <file>tests/Feature/SectionSubjectUniquenessTest.php</file>
             <file>tests/Feature/SectionWindowValidationTest.php</file>
             <file>tests/Feature/SecurityAuditLogTest.php</file>
             <file>tests/Feature/StatefulCsrfFlowTest.php</file>
+            <file>tests/Feature/StatefulLogoutDatabaseSessionTest.php</file>
             <file>tests/Feature/SubjectLabConsistencyTest.php</file>
             <file>tests/Feature/TermsAcceptanceTest.php</file>
             <file>tests/Feature/TokenRevocationPolicyTest.php</file>
@@ -83,10 +100,15 @@
         <env name="CACHE_STORE" value="array" force="true"/>
         <env name="DB_CONNECTION" value="pgsql" force="true"/>
         <env name="DB_DATABASE" value="scheduling_system_testing_isolated" force="true"/>
-        <env name="DB_HOST" value="127.0.0.1" force="true"/>
-        <env name="DB_PORT" value="5432" force="true"/>
+        <env name="DB_HOST" value="127.0.0.1"/>
+        <!-- Non-forced expected host/port for live PG guard; runtime env wins, port fails closed if unset. -->
+        <env name="ITFSS_DEMO_EXPECTED_HOST" value="127.0.0.1"/>
+        <env name="ITFSS_DEMO_EXPECTED_PORT" value=""/>
         <env name="DB_USERNAME" value="its_test_runner" force="true"/>
         <env name="DB_URL" value="" force="true"/>
+        <server name="DB_URL" value="" force="true"/>
+        <env name="DATABASE_URL" value="" force="true"/>
+        <server name="DATABASE_URL" value="" force="true"/>
         <env name="MAIL_MAILER" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
         <env name="SESSION_DRIVER" value="array" force="true"/>

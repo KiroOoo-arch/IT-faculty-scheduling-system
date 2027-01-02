@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -24,6 +25,7 @@ use Tests\TestCase;
  */
 class ScheduleGenerationSectionTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -36,12 +38,17 @@ class ScheduleGenerationSectionTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        config([
+            'scheduling.ai_engine.url' => 'http://127.0.0.1:8001',
+            'scheduling.ai_engine.token' => 'test-ai-engine-bearer-placeholder',
+        ]);
+
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         // A 2nd-year, 1st-semester section
         $this->section = Section::create([
@@ -100,6 +107,8 @@ class ScheduleGenerationSectionTest extends TestCase
                         'room_id' => $this->room->id,
                         'session_type' => 'lecture',
                         'day_of_week' => 1,
+                        'start_time' => '08:00',
+                        'end_time' => '10:00',
                         'start_hour' => 8,
                         'end_hour' => 10,
                         'is_scheduled' => true,
@@ -226,6 +235,8 @@ class ScheduleGenerationSectionTest extends TestCase
                         'room_id' => $this->room->id,
                         'session_type' => 'lecture',
                         'day_of_week' => 1,
+                        'start_time' => '08:00',
+                        'end_time' => '10:00',
                         'start_hour' => 8,
                         'end_hour' => 10,
                         'is_scheduled' => true,
@@ -292,7 +303,7 @@ class ScheduleGenerationSectionTest extends TestCase
 
         $log = ScheduleGenerationLog::firstOrFail();
         $this->assertSame('failure', $log->status);
-        $this->assertStringStartsWith('AI engine unreachable:', $log->message);
+        $this->assertSame('AI engine unreachable.', $log->message);
     }
 
     #[Test]

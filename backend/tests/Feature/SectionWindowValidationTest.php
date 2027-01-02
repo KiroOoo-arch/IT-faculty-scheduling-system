@@ -6,6 +6,7 @@ use App\Models\Section;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -19,6 +20,7 @@ use Tests\TestCase;
  */
 class SectionWindowValidationTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -28,12 +30,12 @@ class SectionWindowValidationTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->section = Section::create([
             'name' => 'BSIT 1A',
@@ -182,7 +184,10 @@ class SectionWindowValidationTest extends TestCase
 
         $this->section->refresh();
         $this->assertSame([1, 3, 5], $this->section->preferred_days);
-        $this->assertSame('08:00:00', $this->section->preferred_start_time);
+        $expectedStart = \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'sqlite'
+            ? '08:00'
+            : '08:00:00';
+        $this->assertSame($expectedStart, $this->section->preferred_start_time);
         // The untouched end of the window survives.
         $this->assertSame('17:00:00', $this->section->preferred_end_time);
     }

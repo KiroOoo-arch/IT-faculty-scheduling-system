@@ -4,17 +4,25 @@ return [
 
     'paths' => ['api/*', 'sanctum/csrf-cookie'],
 
-    'allowed_methods' => ['*'],
+    // Explicit rather than '*': the credentialed SPA flow advertises only the
+    // verbs and headers the API actually serves.
+    'allowed_methods' => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
-    'allowed_origins' => [
-        env('FRONTEND_URL', 'http://localhost:5173'),
-        'http://localhost:5173',
-        'http://localhost:3000',
-    ],
+    'allowed_origins' => \App\Support\CorsOriginConfig::resolve(
+        env('FRONTEND_URL'),
+        (string) env('APP_ENV', 'production'),
+    ),
 
     'allowed_origins_patterns' => [],
 
-    'allowed_headers' => ['*'],
+    'allowed_headers' => [
+        'Accept',
+        'Authorization',
+        'Content-Type',
+        'X-Requested-With',
+        'X-XSRF-TOKEN',
+        'X-CSRF-TOKEN',
+    ],
 
     'exposed_headers' => [],
 

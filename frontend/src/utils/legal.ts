@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '../context/auth'
+import { API_BASE_URL, apiFetch } from '../context/auth'
 
 /**
  * The server's half of the legal documents: which version is current, the
@@ -54,7 +54,7 @@ let metaPromise: Promise<LegalMeta | null> | null = null
 
 export function fetchLegalMeta(): Promise<LegalMeta | null> {
   if (!metaPromise) {
-    metaPromise = fetch(`${API_BASE_URL}/legal`, { headers: { Accept: 'application/json' } })
+    metaPromise = apiFetch(`${API_BASE_URL}/legal`, { headers: { Accept: 'application/json' } })
       .then((response) => (response.ok ? (response.json() as Promise<LegalMeta>) : null))
       .catch(() => null)
   }
@@ -67,7 +67,7 @@ export function resetLegalMetaCache() {
 }
 
 export async function fetchAcceptanceStatus(token: string | null): Promise<AcceptanceStatus> {
-  const response = await fetch(`${API_BASE_URL}/terms/acceptance`, {
+  const response = await apiFetch(`${API_BASE_URL}/terms/acceptance`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
   })
   if (!response.ok) throw new Error(`Acceptance status could not be read (HTTP ${response.status}).`)
@@ -75,7 +75,7 @@ export async function fetchAcceptanceStatus(token: string | null): Promise<Accep
 }
 
 export async function submitAcceptance(token: string | null, termsVersion: string) {
-  const response = await fetch(`${API_BASE_URL}/terms/acceptance`, {
+  const response = await apiFetch(`${API_BASE_URL}/terms/acceptance`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,

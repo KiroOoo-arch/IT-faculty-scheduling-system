@@ -11,6 +11,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -21,6 +22,7 @@ use Tests\TestCase;
  */
 class SectionSubjectMatchingTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -29,12 +31,17 @@ class SectionSubjectMatchingTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        config([
+            'scheduling.ai_engine.url' => 'http://127.0.0.1:8001',
+            'scheduling.ai_engine.token' => 'test-ai-engine-bearer-placeholder',
+        ]);
+
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
     }
 
     private function validSectionPayload(array $overrides = []): array
@@ -225,6 +232,8 @@ class SectionSubjectMatchingTest extends TestCase
                     'room_id' => $room->id,
                     'session_type' => 'lecture',
                     'day_of_week' => 1,
+                    'start_time' => '08:00',
+                    'end_time' => '10:00',
                     'start_hour' => 8,
                     'end_hour' => 10,
                     'is_scheduled' => true,

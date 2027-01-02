@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useCallback, useState } from 'react'
-import { useAuth, API_BASE_URL } from '../../context/auth'
+import { useAuth, API_BASE_URL, apiFetch } from '../../context/auth'
 import { LAB_ROOM_TYPES } from '../../constants/roomTypes'
 import {
   CLASSIFICATION_LABELS,
@@ -164,7 +164,7 @@ export default function SubjectsPage() {
     setLoading(true)
     setSubjectsError('')
     try {
-      const res = await fetch(`${API_BASE_URL}/subjects`, { headers })
+      const res = await apiFetch(`${API_BASE_URL}/subjects`, { headers })
 
       // A failed request still answers with JSON, so without this check the
       // error body would be read as "no subjects" and the table would claim the
@@ -186,7 +186,7 @@ export default function SubjectsPage() {
   /** The owning / authorizing vocabulary. Read-only: departments are data, not a screen. */
   const fetchDepartments = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/departments`, { headers })
+      const res = await apiFetch(`${API_BASE_URL}/departments`, { headers })
       const data = await res.json()
       setDepartments(Array.isArray(data) ? data : [])
     } catch { /* ignore */ }
@@ -352,7 +352,7 @@ export default function SubjectsPage() {
       : `${API_BASE_URL}/subjects`
     const method = editing ? 'PUT' : 'POST'
 
-    const res = await fetch(url, { method, headers, body: JSON.stringify(body) })
+    const res = await apiFetch(url, { method, headers, body: JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))
 
     if (res.ok) {
@@ -533,7 +533,7 @@ export default function SubjectsPage() {
    */
   async function saveAsMinor(s: Subject): Promise<string[] | null> {
     try {
-      const res = await fetch(`${API_BASE_URL}/subjects/${s.id}`, {
+      const res = await apiFetch(`${API_BASE_URL}/subjects/${s.id}`, {
         method: 'PUT',
         headers,
         body: JSON.stringify(reviewPayload(s, 'minor', null, [])),
@@ -655,7 +655,7 @@ export default function SubjectsPage() {
 
   async function handleDelete(id: number) {
     if (!confirm('Delete this subject? Its schedule sessions, faculty assignments, and section links will also be removed.')) return
-    let res = await fetch(`${API_BASE_URL}/subjects/${id}`, {
+    let res = await apiFetch(`${API_BASE_URL}/subjects/${id}`, {
       method: 'DELETE',
       headers,
     })
@@ -664,7 +664,7 @@ export default function SubjectsPage() {
     if (res.status === 409) {
       const data = await res.json()
       if (!confirm(`${data.message}\n\nDelete anyway?`)) return
-      res = await fetch(`${API_BASE_URL}/subjects/${id}?force=1`, {
+      res = await apiFetch(`${API_BASE_URL}/subjects/${id}?force=1`, {
         method: 'DELETE',
         headers,
       })

@@ -3,7 +3,6 @@
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Laravel\Sanctum\Http\Middleware\AuthenticateSession;
-use Laravel\Sanctum\Sanctum;
 
 return [
 
@@ -18,12 +17,44 @@ return [
     |
     */
 
-    'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
-        '%s%s',
-        'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1',
-        Sanctum::currentApplicationUrlWithPort(),
-        // Sanctum::currentRequestHost(),
-    ))),
+    'stateful' => (function (): array {
+        $configuredAppUrl = env('APP_URL');
+        $applicationUrl = is_string($configuredAppUrl) && trim($configuredAppUrl) !== ''
+            ? trim($configuredAppUrl)
+            : 'http://localhost';
+
+        $parsedHost = parse_url($applicationUrl, PHP_URL_HOST);
+        $parsedPort = parse_url($applicationUrl, PHP_URL_PORT);
+
+        if (is_string($parsedHost) && $parsedHost !== '') {
+            $normalizedHost = strtolower($parsedHost);
+            $applicationHostWithPort = ($parsedPort !== null && $parsedPort !== false)
+                ? $normalizedHost.':'.$parsedPort
+                : $normalizedHost;
+        } else {
+            $applicationHostWithPort = 'localhost';
+        }
+
+        $configuredDomains = env(
+            'SANCTUM_STATEFUL_DOMAINS',
+            'localhost,localhost:3000,localhost:5173,127.0.0.1,127.0.0.1:5173,127.0.0.1:8000,::1',
+        );
+
+        $domains = array_map(
+            static fn (string $domain): string => trim($domain),
+            explode(',', is_string($configuredDomains) ? $configuredDomains : ''),
+        );
+
+        // The application's own host always belongs here, even when the
+        // environment overrides the list: a first-party sign-in served from
+        // the API origin must still be stateful.
+        $domains[] = $applicationHostWithPort;
+
+        return array_values(array_unique(array_filter(
+            $domains,
+            static fn (string $domain): bool => $domain !== '',
+        )));
+    })(),
 
     /*
     |--------------------------------------------------------------------------
@@ -50,7 +81,7 @@ return [
     |
     */
 
-    'expiration' => null,
+    'expiration' => env('SANCTUM_EXPIRATION', 1440),
 
     /*
     |--------------------------------------------------------------------------

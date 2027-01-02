@@ -11,6 +11,7 @@ use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -26,6 +27,7 @@ use Tests\TestCase;
  */
 class ScheduleDeleteLifecycleTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -38,12 +40,12 @@ class ScheduleDeleteLifecycleTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
 
         $this->room = Room::create([
             'name' => 'R101',
@@ -81,6 +83,8 @@ class ScheduleDeleteLifecycleTest extends TestCase
             'preferred_end_time' => '21:00:00',
             'student_count' => 30,
         ]);
+
+        $this->section->subjects()->syncWithoutDetaching([$this->subject->id]);
     }
 
     private function makeSchedule(string $status, ?Section $section = null, string $start = '09:00:00'): Schedule
@@ -202,6 +206,8 @@ class ScheduleDeleteLifecycleTest extends TestCase
             'preferred_end_time' => '21:00:00',
             'student_count' => 30,
         ]);
+
+        $other->subjects()->syncWithoutDetaching([$this->subject->id]);
 
         // Same day, same room and same faculty as the schedule below — while
         // both are approved/published, the later publish must be refused.

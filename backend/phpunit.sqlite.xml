@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Full isolated SQLite in-memory PHPUnit suite.
+
+    Pins both <env force="true"> and <server force="true"> to SQLite `:memory:`
+    and uses tests/bootstrap.demo-sqlite.php so PostgreSQL credentials are
+    cleared and any non-SQLite configuration fails closed before a test loads.
+
+    Runs every Unit and Feature test that does not require PostgreSQL-specific
+    DDL, timezone settings, or CHECK constraints — including all `sqlite-only`
+    tests (SectionSubjectMigrationLifecycleTest, the two SQLite-trigger 409
+    rollback tests in SectionSubjectUniquenessTest, and StatefulCsrfFlowTest's
+    SQLite isolation guard).
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.demo-sqlite.php"
+         colors="true">
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+            <exclude>tests/Feature/IsolatedE2ETest.php</exclude>
+        </testsuite>
+    </testsuites>
+    <groups>
+        <exclude>
+            <group>pgsql-only</group>
+            <group>db-check-constraints</group>
+        </exclude>
+    </groups>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
+        <env name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <env name="BROADCAST_CONNECTION" value="null" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="DB_CONNECTION" value="sqlite" force="true"/>
+        <env name="DB_DATABASE" value=":memory:" force="true"/>
+        <env name="DB_HOST" value="" force="true"/>
+        <env name="DB_PORT" value="" force="true"/>
+        <env name="DB_USERNAME" value="" force="true"/>
+        <env name="DB_PASSWORD" value="" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="DATABASE_URL" value="" force="true"/>
+        <env name="ITFSS_DEMO_MODE" value="false" force="true"/>
+        <env name="ITFSS_DEMO_EXPECTED_DB" value="" force="true"/>
+        <env name="ITFSS_DEMO_EXPECTED_USER" value="" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="PULSE_ENABLED" value="false" force="true"/>
+        <env name="TELESCOPE_ENABLED" value="false" force="true"/>
+        <env name="NIGHTWATCH_ENABLED" value="false" force="true"/>
+        <env name="AI_ENGINE_AUTH_TOKEN" value="phpunit-test-only-ai-engine-token" force="true"/>
+
+        <server name="APP_ENV" value="testing" force="true"/>
+        <server name="DB_CONNECTION" value="sqlite" force="true"/>
+        <server name="DB_DATABASE" value=":memory:" force="true"/>
+        <server name="DB_HOST" value="" force="true"/>
+        <server name="DB_PORT" value="" force="true"/>
+        <server name="DB_USERNAME" value="" force="true"/>
+        <server name="DB_PASSWORD" value="" force="true"/>
+        <server name="DB_URL" value="" force="true"/>
+        <server name="DATABASE_URL" value="" force="true"/>
+        <server name="ITFSS_DEMO_MODE" value="false" force="true"/>
+        <server name="ITFSS_DEMO_EXPECTED_DB" value="" force="true"/>
+        <server name="ITFSS_DEMO_EXPECTED_USER" value="" force="true"/>
+        <server name="AI_ENGINE_AUTH_TOKEN" value="phpunit-test-only-ai-engine-token" force="true"/>
+    </php>
+</phpunit>

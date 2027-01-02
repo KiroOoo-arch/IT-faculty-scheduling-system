@@ -7,6 +7,7 @@ use App\Models\Subject;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -17,6 +18,7 @@ use Tests\TestCase;
  * verify up()/down() behavior, unique index creation, duplicate preflight,
  * and data preservation.
  */
+#[Group('sqlite-only')]
 class SectionSubjectMigrationLifecycleTest extends TestCase
 {
     // No RefreshDatabase: we manage the schema manually for lifecycle testing.

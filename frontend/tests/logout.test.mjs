@@ -286,23 +286,24 @@ test('401 interceptor ignores /login and /logout paths while intercepting protec
   assert.equal(shouldInterceptUnauthorized('http://127.0.0.1:8000/api/relogin'), true)
 })
 
-test('all three frontend logout callers and AuthProvider remain properly wired without MFA changes', () => {
+test('all frontend logout callers and AuthProvider remain properly wired with MFA state support', () => {
   const provider = readFileSync(resolve(frontendRoot, 'src/context/AuthProvider.tsx'), 'utf8')
   const authMod = readFileSync(resolve(frontendRoot, 'src/context/auth.ts'), 'utf8')
   const dashboard = readFileSync(resolve(frontendRoot, 'src/pages/AdminDashboard.tsx'), 'utf8')
   const reports = readFileSync(resolve(frontendRoot, 'src/pages/admin/ReportsPage.tsx'), 'utf8')
   const termsGate = readFileSync(resolve(frontendRoot, 'src/components/TermsAcceptanceGate.tsx'), 'utf8')
+  const mfaEnroll = readFileSync(resolve(frontendRoot, 'src/pages/MfaEnrollPage.tsx'), 'utf8')
 
   assert.match(provider, /createLogoutCoordinator/)
   assert.match(provider, /apiBaseUrl:\s*API_BASE_URL/)
+  assert.match(provider, /fetchImpl:\s*\(input,\s*init\)\s*=>\s*apiFetch\(input,\s*init\)/)
+  assert.match(provider, /challengeRef\.current\s*=\s*null/)
   assert.doesNotMatch(provider, /http:\/\/127\.0\.0\.1/)
   assert.match(authMod, /shouldInterceptUnauthorized\(url\)/)
+  assert.match(authMod, /export async function apiFetch/)
 
   assert.match(dashboard, /onClick=\{logout\}/)
   assert.match(reports, /onClick=\{logout\}/)
   assert.match(termsGate, /onClick=\{logout\}/)
-
-  for (const src of [provider, authMod]) {
-    assert.doesNotMatch(src, /\bmfa\b/i)
-  }
+  assert.match(mfaEnroll, /onClick=\{logout\}/)
 })

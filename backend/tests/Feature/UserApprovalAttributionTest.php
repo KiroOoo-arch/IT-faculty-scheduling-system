@@ -7,6 +7,7 @@ use App\Models\Section;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
+use Tests\Concerns\EnrollsMfa;
 use Tests\TestCase;
 
 /**
@@ -21,6 +22,7 @@ use Tests\TestCase;
  */
 class UserApprovalAttributionTest extends TestCase
 {
+    use EnrollsMfa;
     use RefreshDatabase;
 
     private User $admin;
@@ -29,12 +31,12 @@ class UserApprovalAttributionTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::create([
+        $this->admin = $this->enrollInMfa(User::create([
             'name' => 'Department Head',
             'email' => 'admin@test.local',
             'password' => bcrypt('password'),
             'role' => 'admin',
-        ]);
+        ]));
     }
 
     private function section(): Section
@@ -69,7 +71,7 @@ class UserApprovalAttributionTest extends TestCase
         ]);
 
         $this->actingAs($this->admin)
-            ->deleteJson("/api/users/{$approver->id}")
+            ->deleteJson("/api/users/{$approver->id}", ['current_password' => 'password'])
             ->assertOk();
 
         $this->assertSame(0, User::where('id', $approver->id)->count(), 'User survived the delete.');
@@ -91,7 +93,7 @@ class UserApprovalAttributionTest extends TestCase
         ]);
 
         $this->actingAs($this->admin)
-            ->deleteJson("/api/users/{$bystander->id}")
+            ->deleteJson("/api/users/{$bystander->id}", ['current_password' => 'password'])
             ->assertOk();
 
         $this->assertSame(0, User::where('id', $bystander->id)->count());

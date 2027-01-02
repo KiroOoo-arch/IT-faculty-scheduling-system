@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { API_BASE_URL, useAuth } from '../../context/auth'
+import { API_BASE_URL, useAuth, apiFetch } from '../../context/auth'
+import { formatTimeRange } from '../../utils/time'
 
 /** The multi-session editor: a subject's meetings, one row each.
  * 
@@ -170,10 +171,10 @@ export default function ScheduleSessionEditor() {
     if (!scheduleId) throw new Error('No schedule was selected.')
 
     const [scheduleRes, sessionRes, facultyRes, roomRes] = await Promise.all([
-      fetch(`${API_BASE_URL}/schedules/${scheduleId}`, { headers }),
-      fetch(`${API_BASE_URL}/schedules/${scheduleId}/sessions`, { headers }),
-      fetch(`${API_BASE_URL}/faculties`, { headers }),
-      fetch(`${API_BASE_URL}/rooms`, { headers }),
+      apiFetch(`${API_BASE_URL}/schedules/${scheduleId}`, { headers }),
+      apiFetch(`${API_BASE_URL}/schedules/${scheduleId}/sessions`, { headers }),
+      apiFetch(`${API_BASE_URL}/faculties`, { headers }),
+      apiFetch(`${API_BASE_URL}/rooms`, { headers }),
     ])
 
     if (!sessionRes.ok) {
@@ -383,7 +384,7 @@ export default function ScheduleSessionEditor() {
   }
 
   async function send(method: string, path: string, body: unknown) {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
+    const response = await apiFetch(`${API_BASE_URL}${path}`, {
       method,
       headers,
       body: JSON.stringify(body),
@@ -607,11 +608,9 @@ export default function ScheduleSessionEditor() {
 
                 /* Build the schedule summary from actual form values */
                 const dayLabel = meeting.day_of_week >= 1 && meeting.day_of_week <= 7 ? DAYS[meeting.day_of_week - 1].label : '—'
-                const start = meeting.start_time ? meeting.start_time.replace(':00', '') : '—'
-                const end = meeting.end_time ? meeting.end_time.replace(':00', '') : '—'
                 const timeSummary =
-                  start !== '—' && end !== '—'
-                    ? `${start} PM–${end} PM`
+                  meeting.start_time && meeting.end_time
+                    ? formatTimeRange(meeting.start_time, meeting.end_time)
                     : '—'
 
                 return (
